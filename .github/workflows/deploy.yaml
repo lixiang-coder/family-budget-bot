@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - develop
 
 # Least privilege by default; the build job adds `packages: write` for itself.
 permissions:
