@@ -1,0 +1,58 @@
+{
+  "parser_version": "1.1.0",
+  "period_start": "2026-07-03",
+  "period_end": "2026-07-18",
+  "source": "bit",
+  "rows": [
+    {
+      "date": "2026-07-03",
+      "status": "Done",
+      "description": "העברת כספים bit",
+      "amount": "150",
+      "fee": null,
+      "payment_method": "יתרה",
+      "direction": "Credit",
+      "counterparty": "ישראל ישראלי"
+    },
+    {
+      "date": "2026-07-05",
+      "status": "Done",
+      "description": "תשלום ב-bit",
+      "amount": "80",
+      "fee": "1.5",
+      "payment_method": "כרטיס אשראי",
+      "direction": "Debit",
+      "counterparty": "מסעדה לדוגמה"
+    },
+    {
+      "date": "2026-07-10",
+      "status": "Done",
+      "description": "Withdrawal to bank account",
+      "amount": "300",
+      "fee": null,
+      "payment_method": "חשבון בנק",
+      "direction": "Credit",
+      "counterparty": "ישראל ישראלי"
+    },
+    {
+      "date": "2026-07-12",
+      "status": "Done",
+      "description": "העברת כספים bit",
+      "amount": "45.5",
+      "fee": null,
+      "payment_method": "יתרה",
+      "direction": "Debit",
+      "counterparty": "Иван Петров"
+    },
+    {
+      "date": "2026-07-18",
+      "status": "Expired",
+      "description": "העברת כספים bit",
+      "amount": "60",
+      "fee": null,
+      "payment_method": "יתרה",
+      "direction": "Debit",
+      "counterparty": "משה לוי"
+    }
+  ]
+}

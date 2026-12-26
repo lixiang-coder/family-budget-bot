@@ -1,8 +1,13 @@
 """Bit payment-app history (.csv export).
 
-UTF-8 with BOM, ', ' separators, data lines end with a trailing ', ', and a free-text
-footer follows the data. Every status is kept (Done, Expired, Failed, ...); only lines
-without a status (the footer) are dropped.
+There are two formats:
+- older: UTF-8 with BOM, ', ' separators, data lines end with a trailing ', ';
+- newer: ',' separators, an empty first column, and English names for the completed
+  status, the payment methods and the fee column.
+The newer names are translated to the older ones, so both give the same rows.
+
+A free-text footer follows the data. Every status is kept (Done, Expired, Failed, ...);
+only lines without a status (the footer) are dropped.
 """
 
 import io
@@ -14,12 +19,16 @@ import pandas as pd
 from budget_core.models import BitRow, BitStatement
 from budget_core.parsers._cells import period, text, to_date, to_decimal, to_decimal_or_none
 
-PARSER_VERSION = "1.0.0"
+PARSER_VERSION = "1.1.0"
 SOURCE = "bit"
 
 logger = logging.getLogger(__name__)
 
 DATE_FORMAT = "%d.%m.%y"
+# Newer export -> older export.
+COLUMNS = {"Commission Amount": "Fee Amount"}
+STATUSES = {"Completed": "Done"}
+PAYMENT_METHODS = {"Balance": "יתרה", "Credit Card": "כרטיס אשראי", "Bank Account": "חשבון בנק"}
 
 
 def parse(data: bytes) -> BitStatement:
@@ -32,7 +41,7 @@ def parse(data: bytes) -> BitStatement:
             on_bad_lines="skip",
             skipinitialspace=True,
             index_col=False,
-        )
+        ).rename(columns=COLUMNS)
 
     rows: list[BitRow] = []
     for record in df.to_dict("records"):
@@ -48,13 +57,14 @@ def parse(data: bytes) -> BitStatement:
             continue
         if amount is None:
             continue
+        payment_method = text(record.get("Payment Method")) or ""
         rows.append(BitRow(
             date=row_date,
-            status=status,
+            status=STATUSES.get(status, status),
             description=text(record.get("Description")) or "",
             amount=amount,
             fee=to_decimal_or_none(record.get("Fee Amount")),
-            payment_method=text(record.get("Payment Method")) or "",
+            payment_method=PAYMENT_METHODS.get(payment_method, payment_method),
             direction=text(record.get("Credit/Debit")) or "",
             counterparty=text(record.get("From/To")) or "",
         ))

@@ -1,0 +1,17 @@
+,Status,Description,Commission Amount,Amount,Payment Method,Credit/Debit,From/To,Date
+
+,Completed,העברת כספים bit,,150,Balance,Credit,ישראל ישראלי,03.07.26
+
+,Completed,תשלום ב-bit,1.5,80,Credit Card,Debit,מסעדה לדוגמה,05.07.26
+
+,Completed,Withdrawal to bank account,,300,Bank Account,Credit,ישראל ישראלי,10.07.26
+
+,Completed,העברת כספים bit,,45.5,Balance,Debit,Иван Петров,12.07.26
+
+,Expired,העברת כספים bit,,60,Balance,Debit,משה לוי,18.07.26
+
+Important to know:
+
+1. The transaction details in these data files were generated automatically.
+
+2. Please exercise appropriate discretion when sharing the files (such as on a PC⹁ USB⹁ cloud services⹁ etc.).

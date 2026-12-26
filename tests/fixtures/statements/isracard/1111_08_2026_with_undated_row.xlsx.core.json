@@ -1,0 +1,47 @@
+{
+  "parser_version": "1.1.0",
+  "period_start": "2026-07-01",
+  "period_end": "2026-07-10",
+  "source": "isracard",
+  "statement_month": "2026-08-01",
+  "billing_date": "2026-08-15",
+  "statement_total": "262.00",
+  "rows": [
+    {
+      "section": "billing",
+      "purchase_date": "2026-07-01",
+      "merchant": "סופר לדוגמה",
+      "amount": "180",
+      "currency": "₪",
+      "charge_amount": "180",
+      "charge_currency": "₪",
+      "voucher": "4000001",
+      "notes": null,
+      "bank_charge_date": null
+    },
+    {
+      "section": "billing",
+      "purchase_date": "2026-07-02",
+      "merchant": "קפה הדגמה",
+      "amount": "32",
+      "currency": "₪",
+      "charge_amount": "32",
+      "charge_currency": "₪",
+      "voucher": "4000002",
+      "notes": null,
+      "bank_charge_date": null
+    },
+    {
+      "section": "outside_billing",
+      "purchase_date": "2026-07-10",
+      "merchant": "STREAMING DEMO   AMSTERDAM",
+      "amount": "39.9",
+      "currency": "₪",
+      "charge_amount": "39.9",
+      "charge_currency": "₪",
+      "voucher": "5000001",
+      "notes": "אתר חו\"ל",
+      "bank_charge_date": "2026-07-12"
+    }
+  ]
+}

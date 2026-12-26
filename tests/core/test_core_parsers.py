@@ -29,8 +29,10 @@ UPDATE = os.environ.get("UPDATE_GOLDENS") == "1"
 CASES: dict[str, Callable[[bytes], BaseModel]] = {
     "isracard/1111_06_2026.xlsx": isracard.parse,
     "isracard/1111_07_2026_with_pending.xlsx": isracard.parse,
+    "isracard/1111_08_2026_with_undated_row.xlsx": isracard.parse,
     "leumi/FibiSave0000_06.xls": leumi.parse,
     "bit/bit_transactions_2026.csv": bit.parse,
+    "bit/bit_transactions_2026_new_format.csv": bit.parse,
 }
 
 
@@ -112,6 +114,16 @@ def test_isracard_keeps_pending_lines_without_voucher_or_charge() -> None:
     assert statement.billing_date == date(2026, 7, 15)
 
 
+def test_isracard_undated_row_is_skipped_and_does_not_end_the_table() -> None:
+    """The undated row repays a purchase that an earlier statement already lists in full."""
+    statement = isracard.parse(_read("isracard/1111_08_2026_with_undated_row.xlsx"))
+    assert [(r.section, r.voucher) for r in statement.rows] == [
+        (IsracardSection.BILLING, "4000001"),
+        (IsracardSection.BILLING, "4000002"),
+        (IsracardSection.OUTSIDE_BILLING, "5000001"),
+    ]
+
+
 def _xlsx(rows: list[list]) -> bytes:
     wb = Workbook()
     for r, row in enumerate(rows, start=1):
@@ -190,3 +202,14 @@ def test_bit_row_fields() -> None:
         "direction": "Debit",
         "counterparty": "Иван Петров",
     }
+
+
+def test_bit_new_format_gives_the_same_values_as_the_old_one() -> None:
+    rows = bit.parse(_read("bit/bit_transactions_2026_new_format.csv")).rows
+    assert [(r.status, r.payment_method, r.fee) for r in rows] == [
+        ("Done", "יתרה", None),
+        ("Done", "כרטיס אשראי", Decimal("1.5")),
+        ("Done", "חשבון בנק", None),
+        ("Done", "יתרה", None),
+        ("Expired", "יתרה", None),
+    ]
