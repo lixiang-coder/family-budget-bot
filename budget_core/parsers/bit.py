@@ -50,8 +50,8 @@ def parse(data: bytes) -> BitStatement:
             amount = to_decimal(record.get("Amount"))
             raw_date = text(record.get("Date"))
             row_date = to_date(raw_date.strip(",") if raw_date else raw_date, DATE_FORMAT)
-        except ValueError as e:
-            logger.warning("Skipping unreadable Bit line: %s", e)
+        except ValueError:
+            logger.warning("Skipping unreadable Bit line")
             continue
         if amount is None:
             continue
