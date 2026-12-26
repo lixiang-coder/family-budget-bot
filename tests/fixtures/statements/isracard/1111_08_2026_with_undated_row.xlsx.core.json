@@ -9,6 +9,18 @@
   "rows": [
     {
       "section": "billing",
+      "purchase_date": null,
+      "merchant": "חיוב חודשי ק.",
+      "amount": null,
+      "currency": null,
+      "charge_amount": "50",
+      "charge_currency": "₪",
+      "voucher": null,
+      "notes": null,
+      "bank_charge_date": null
+    },
+    {
+      "section": "billing",
       "purchase_date": "2026-07-01",
       "merchant": "סופר לדוגמה",
       "amount": "180",

@@ -6,41 +6,41 @@
   "rows": [
     {
       "date": "2026-07-03",
-      "status": "Done",
+      "status": "Completed",
       "description": "העברת כספים bit",
       "amount": "150",
       "fee": null,
-      "payment_method": "יתרה",
+      "payment_method": "Balance",
       "direction": "Credit",
       "counterparty": "ישראל ישראלי"
     },
     {
       "date": "2026-07-05",
-      "status": "Done",
+      "status": "Completed",
       "description": "תשלום ב-bit",
       "amount": "80",
       "fee": "1.5",
-      "payment_method": "כרטיס אשראי",
+      "payment_method": "Credit Card",
       "direction": "Debit",
       "counterparty": "מסעדה לדוגמה"
     },
     {
       "date": "2026-07-10",
-      "status": "Done",
+      "status": "Completed",
       "description": "Withdrawal to bank account",
       "amount": "300",
       "fee": null,
-      "payment_method": "חשבון בנק",
+      "payment_method": "Bank Account",
       "direction": "Credit",
       "counterparty": "ישראל ישראלי"
     },
     {
       "date": "2026-07-12",
-      "status": "Done",
+      "status": "Completed",
       "description": "העברת כספים bit",
       "amount": "45.5",
       "fee": null,
-      "payment_method": "יתרה",
+      "payment_method": "Balance",
       "direction": "Debit",
       "counterparty": "Иван Петров"
     },
@@ -50,7 +50,7 @@
       "description": "העברת כספים bit",
       "amount": "60",
       "fee": null,
-      "payment_method": "יתרה",
+      "payment_method": "Balance",
       "direction": "Debit",
       "counterparty": "משה לוי"
     }
