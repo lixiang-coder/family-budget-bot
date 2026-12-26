@@ -1,53 +1,62 @@
-# === Python ===
-__pycache__/
-*.py[cod]
-*.pyo
-*.pyd
-*.egg-info/
-dist/
-build/
-
-# === Virtual Environments ===
+# Virtual Environments & Secrets
+.env
+.env.*
 .venv/
-venv/
 env/
+venv/
 ENV/
 env.bak/
 venv.bak/
 
-# === Secrets & Local Config ===
-.env
+# Household gitleaks patterns (real values, never commit)
+.gitleaks.private.toml
 
-# === uv ===
-# uv.lock is intentionally tracked (reproducible builds)
+# Python cache, build & testing (uv.lock is intentionally tracked)
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# === Project: Temporary Files ===
-logs/
-backups/
-budget_db_backup/
-temp_imports/
-bot/temp_plots/
-
-# === Project: Working Documents (not for repo) ===
-docs/history/
-docs/audit/
-
-# === IDE ===
+# IDEs
 .vscode/
 .idea/
 
-# === Misc ===
-scratch/
-learning/
-*.log
+# AI Agents (local artifacts)
+.claude/settings.local.json
 
-# === Data ===
+# Household Data & Bank Statements
+bank_statements/*
+!bank_statements/.gitkeep
 data/*.yaml
 !data/*.example.yaml
 
-# === Bank Statements ===
-bank_statements/*
-!bank_statements/.gitkeep
+# Backups, Logs & Temporary Files
+backups/
+budget_db_backup/
+logs/
+*.log
+temp_imports/
+bot/temp_plots/
 
-# Household gitleaks patterns (real values, never commit)
-.gitleaks.private.toml
+# Working Documents (not for repo)
+docs/history/
+docs/audit/
+scratch/
+learning/
+
+# Terraform (.terraform.lock.hcl is intentionally tracked)
+.terraform/
+*tfvars
+*.tfstate
+*.tfstate.*
+tfplan
+*.tfplan
+
+# OS
+.DS_Store
+Thumbs.db
