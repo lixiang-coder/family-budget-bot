@@ -42,8 +42,8 @@ Each stage ends in a deployable state with the bot still working. Known problems
 
 ## Stage 3: Serverless parsing to bronze
 *Goal: event-driven ingestion.*
-- [ ] S3 notifications → SQS (with a dead-letter queue) → Lambda, deployed from GitHub Actions with OIDC.
-- [ ] The Lambda reuses the `budget_core` parsers, validates the schema and writes Parquet to bronze.
+- [x] The Lambda reuses the `budget_core` parsers and writes a Parquet copy of each statement, with the card owner's name instead of the card number (#92).
+- [ ] Terraform: S3 notifications on the raw prefix start the Lambda.
 - [ ] Bronze output is compared with the in-process import for every file.
 
 ## Stage 4: Warehouse and dbt

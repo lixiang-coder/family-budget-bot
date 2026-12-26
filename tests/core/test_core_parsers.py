@@ -225,3 +225,11 @@ def test_bit_new_format_keeps_its_own_values_and_the_fee() -> None:
         ("Completed", "Balance", None),
         ("Expired", "Balance", None),
     ]
+
+
+def test_a_skipped_line_is_logged_without_its_content(caplog: pytest.LogCaptureFixture) -> None:
+    """The parsers also run in Lambda, whose logs must not hold card numbers or amounts."""
+    data = b"Date,Status,Amount\n01.06.26,Done,12.3x4\n"
+    assert bit.parse(data).rows == ()
+    assert "Skipping unreadable Bit line" in caplog.text
+    assert "12.3x4" not in caplog.text

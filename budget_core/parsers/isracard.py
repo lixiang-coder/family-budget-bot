@@ -86,8 +86,8 @@ def _table(grid: list[list[Any]], first: int, offset: int, section: IsracardSect
         try:
             purchase_date = None if is_blank(raw_date) else to_date(raw_date, DATE_FORMAT)
             charge_amount = to_decimal(cell(cells, COL_CHARGE))
-        except ValueError as e:
-            logger.warning("Skipping unreadable Isracard line: %s", e)
+        except ValueError:
+            logger.warning("Skipping unreadable Isracard line")
             continue
         merchant = cell(cells, COL_MERCHANT)
         rows.append(IsracardRow(

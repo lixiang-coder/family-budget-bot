@@ -41,8 +41,8 @@ def parse(data: bytes) -> LeumiStatement:
             credit = to_decimal(record.get("Credit"))
             debit = to_decimal(record.get("Debit"))
             row_date = to_date(record.get("Date"), DATE_FORMAT)
-        except ValueError as e:
-            logger.warning("Skipping unreadable Leumi line %r: %s", description, e)
+        except ValueError:
+            logger.warning("Skipping unreadable Leumi line")
             continue
         if credit is None and debit is None:
             continue
