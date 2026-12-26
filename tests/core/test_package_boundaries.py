@@ -41,3 +41,9 @@ def test_bot_has_no_sql() -> None:
 
 def test_the_old_database_module_is_gone() -> None:
     assert not (ROOT / "bot" / "database.py").exists()
+
+
+def test_ingestion_does_not_import_the_bot_or_the_database() -> None:
+    """It is packaged for Lambda together with budget_core only."""
+    offenders = {f.name: sorted(_imports(f) & {"bot", "db", "telegram", "psycopg"}) for f in (ROOT / "ingestion").glob("*.py")}
+    assert {f: m for f, m in offenders.items() if m} == {}
