@@ -21,4 +21,14 @@ variable "noncurrent_version_retention_days" {
   default     = 90
 }
 
+variable "log_retention_days" {
+  type        = number
+  description = "Days to retain logs in CloudWatch"
+  default     = 30
+}
 
+variable "card_owners" {
+  type        = map(list(string))
+  description = "Card owner name -> last 4 digits of their cards; new cards go to the end of the list"
+  sensitive   = true
+}

@@ -128,3 +128,80 @@ resource "aws_iam_user_policy" "data_loader_policy" {
   policy = data.aws_iam_policy_document.data_loader_policy.json
 }
 
+resource "aws_s3_object" "anonymize_statements_zip" {
+  bucket      = aws_s3_bucket.data_landing_zone.id
+  key         = "lambda/anonymize_statements.zip"
+  source      = "${path.module}/../dist/anonymize_statements.zip"
+  source_hash = filemd5("${path.module}/../dist/anonymize_statements.zip")
+}
+
+data "aws_iam_policy_document" "anonymize_statements_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "anonymize_statements" {
+  name               = local.iam_anonymize_statements_name
+  assume_role_policy = data.aws_iam_policy_document.anonymize_statements_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "anonymize_statements" {
+  name              = "/aws/lambda/${local.lambda_anonymize_statements_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "anonymize_statements_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:GetObject"
+    ]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/source=*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:PutObject"
+    ]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/anonymized/*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.anonymize_statements.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "anonymize_statements_policy" {
+  name   = local.iam_anonymize_statements_policy
+  role   = aws_iam_role.anonymize_statements.name
+  policy = data.aws_iam_policy_document.anonymize_statements_policy.json
+}
+
+resource "aws_lambda_function" "anonymize_statements" {
+  function_name     = local.lambda_anonymize_statements_name
+  role              = aws_iam_role.anonymize_statements.arn
+  s3_bucket         = aws_s3_object.anonymize_statements_zip.bucket
+  s3_key            = aws_s3_object.anonymize_statements_zip.key
+  s3_object_version = aws_s3_object.anonymize_statements_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "ingestion.handler.handler"
+  memory_size       = 512
+  timeout           = 60
+
+  environment {
+    variables = {
+      CARD_OWNERS = jsonencode(var.card_owners)
+    }
+  }
+}
