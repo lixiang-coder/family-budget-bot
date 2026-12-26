@@ -30,6 +30,7 @@ htmlcov/
 .claude/settings.local.json
 
 # Household Data & Bank Statements
+bank/
 bank_statements/*
 !bank_statements/.gitkeep
 data/*.yaml
