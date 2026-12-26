@@ -205,3 +205,24 @@ resource "aws_lambda_function" "anonymize_statements" {
     }
   }
 }
+
+resource "aws_lambda_permission" "anonymize_statements" {
+  statement_id  = "AllowExecutionFromS3Bucket"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.anonymize_statements.function_name
+  principal     = "s3.amazonaws.com"
+  source_arn    = aws_s3_bucket.data_landing_zone.arn
+}
+
+resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
+  bucket = aws_s3_bucket.data_landing_zone.id
+
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.anonymize_statements.arn
+    events              = ["s3:ObjectCreated:*"]
+    # "source=": S3 expects special characters in a filter URL-encoded.
+    filter_prefix = "source%3D"
+  }
+
+  depends_on = [aws_lambda_permission.anonymize_statements]
+}
