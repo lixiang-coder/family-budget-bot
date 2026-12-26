@@ -25,7 +25,7 @@ def test_sends_statements_from_every_bank_and_skips_other_files(
     upload = MagicMock()
     monkeypatch.setattr(script, "upload_file_to_s3", upload)
 
-    assert script.upload_statements(tmp_path, "bucket", tmp_path / "state.json") == 3
+    assert script.upload_statements(tmp_path, "bucket", tmp_path / "new" / "state.json") == 3
 
     assert [call.args for call in upload.call_args_list] == [
         (tmp_path / "Binleumi/leumi_12.xls", "bucket", "source=leumi/leumi_12.xls", {}),
@@ -65,3 +65,8 @@ def test_a_failed_statement_is_sent_again_next_time(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(script, "upload_file_to_s3", upload)
     assert script.upload_statements(tmp_path, "bucket", state) == 1
     assert upload.call_args.args[0].name == "bit_12.csv"
+
+
+def test_a_wrong_folder_is_not_taken_for_an_empty_one(tmp_path: Path) -> None:
+    with pytest.raises(NotADirectoryError):
+        script.upload_statements(tmp_path / "missing", "bucket", tmp_path / "state.json")

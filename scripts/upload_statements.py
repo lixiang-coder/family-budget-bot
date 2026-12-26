@@ -15,14 +15,16 @@ from storage.s3 import build_s3_key, upload_file_to_s3  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-BANK_FOLDER = Path(__file__).resolve().parent.parent / "bank"
-STATE_FILE = BANK_FOLDER / ".uploaded.json"
+STATE_FILE = Path.home() / ".local/state/my_family_budget/uploaded_statements.json"
 SOURCES = {"Binleumi": "leumi", "Bit": "bit", "IsraCard": "isracard"}
 EXTENSIONS = {".xls", ".xlsx", ".csv"}
 
 
 def upload_statements(folder: Path, bucket: str, state_file: Path) -> int:
     """Uploads the statements whose content differs from the last upload."""
+    if not folder.is_dir():
+        raise NotADirectoryError(f"No statements folder: {folder}")
+    state_file.parent.mkdir(parents=True, exist_ok=True)
     uploaded = json.loads(state_file.read_text()) if state_file.exists() else {}
     count = 0
     for subfolder, source in SOURCES.items():
@@ -43,5 +45,7 @@ def upload_statements(folder: Path, bucket: str, state_file: Path) -> int:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     load_dotenv()
-    count = upload_statements(BANK_FOLDER, os.environ["AWS_S3_LANDING_BUCKET_NAME"], STATE_FILE)
+    count = upload_statements(
+        Path(os.environ["BANK_STATEMENTS_FOLDER"]), os.environ["AWS_S3_LANDING_BUCKET_NAME"], STATE_FILE
+    )
     logger.info(f"Uploaded {count} statements")
