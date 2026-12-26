@@ -32,7 +32,8 @@ def test_image_includes_every_first_party_package() -> None:
     """The Dockerfile copies packages one by one; an image missing one fails at startup, not in CI."""
     dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
     packages = sorted(
-        p.parent.name for p in PROJECT_ROOT.glob("*/__init__.py") if p.parent.name not in {"tests", "migrations"}
+        p.parent.name for p in PROJECT_ROOT.glob("*/__init__.py")
+        if p.parent.name not in {"tests", "migrations", "ingestion"}  # ingestion/ runs in Lambda
     )
     assert {"bot", "budget_core", "db"} <= set(packages)
     missing = [package for package in packages if f"{package}/ ./{package}/" not in dockerfile]
