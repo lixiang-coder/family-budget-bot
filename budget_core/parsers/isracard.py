@@ -2,7 +2,10 @@
 
 One sheet holds a title block and several tables, each with a Hebrew title row above
 its header: billing-date charges, charges outside the billing date and, sometimes,
-pending transactions. A table ends at a blank date cell or a totals (סה"כ) row.
+pending transactions. A table ends at a blank row or a totals (סה"כ) row.
+
+A row with an amount but no date (חיוב חודשי ק.) is this month's repayment of a purchase
+that an earlier statement lists in full. It is returned like any other row, with no date.
 """
 
 import io
@@ -16,7 +19,7 @@ import pandas as pd
 from budget_core.models import IsracardRow, IsracardSection, IsracardStatement
 from budget_core.parsers._cells import is_blank, period, text, to_date, to_date_or_none, to_decimal, to_decimal_or_none
 
-PARSER_VERSION = "1.0.0"
+PARSER_VERSION = "1.1.0"
 SOURCE = "isracard"
 
 logger = logging.getLogger(__name__)
@@ -29,7 +32,7 @@ SECTION_TITLES = {
 }
 HEADER_DATE = "תאריך רכישה"
 HEADER_MERCHANT = "שם בית עסק"
-TOTALS_MARK = 'סה"כ'
+TOTALS_MARKS = ('סה"כ', "סה”כ")  # the export uses both quotes
 # Columns relative to the header's date column.
 COL_DATE, COL_MERCHANT, COL_AMOUNT, COL_CURRENCY, COL_CHARGE, COL_CHARGE_CURRENCY, COL_VOUCHER, COL_NOTES, COL_BANK_DATE = range(9)
 
@@ -58,7 +61,7 @@ def parse(data: bytes) -> IsracardStatement:
             section = IsracardSection.UNKNOWN
 
     statement_month, billing_date, total = _title_metadata(grid[:TITLE_BLOCK_ROWS])
-    start, end = period([r.purchase_date for r in rows])
+    start, end = period([r.purchase_date for r in rows if r.purchase_date is not None])
     return IsracardStatement(
         parser_version=PARSER_VERSION,
         period_start=start,
@@ -77,10 +80,11 @@ def _table(grid: list[list[Any]], first: int, offset: int, section: IsracardSect
 
     rows = []
     for cells in grid[first:]:
-        if is_blank(cell(cells, COL_DATE)) or TOTALS_MARK in str(cells):
+        if all(is_blank(c) for c in cells) or any(mark in str(cells) for mark in TOTALS_MARKS):
             break
+        raw_date = cell(cells, COL_DATE)
         try:
-            purchase_date = to_date(cell(cells, COL_DATE), DATE_FORMAT)
+            purchase_date = None if is_blank(raw_date) else to_date(raw_date, DATE_FORMAT)
             charge_amount = to_decimal(cell(cells, COL_CHARGE))
         except ValueError as e:
             logger.warning("Skipping unreadable Isracard line: %s", e)

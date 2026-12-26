@@ -15,9 +15,11 @@ from budget_core.parsers import bit, isracard, leumi
 
 logger = logging.getLogger(__name__)
 
-BIT_BANK_ACCOUNT = 'חשבון בנק'
-BIT_CARD = 'כרטיס אשראי'
-BIT_BALANCE = 'יתרה'
+# Each value as the older and the newer export write it.
+BIT_DONE = ('done', 'completed')
+BIT_BANK_ACCOUNT = ('חשבון בנק', 'Bank Account')
+BIT_CARD = ('כרטיס אשראי', 'Credit Card')
+BIT_BALANCE = ('יתרה', 'Balance')
 
 
 class BitCardAccountMissing(Exception):
@@ -66,10 +68,11 @@ def parse_leumi(file_path, roles: AccountRoles):
 
 def parse_isracard(file_path, account_id):
     """Isracard charges on the given card account. Pending lines (no voucher yet) are
-    skipped: they come back with a voucher on next month's statement."""
+    skipped: they come back with a voucher on next month's statement. Undated lines are
+    skipped too: they repay a purchase already booked in full from an earlier statement."""
     transactions = []
     for row in isracard.parse(_read(file_path)).rows:
-        if row.voucher is None or row.charge_amount is None:
+        if row.purchase_date is None or row.voucher is None or row.charge_amount is None:
             continue
         transactions.append({
             'date': _at_midnight(row.purchase_date),
@@ -114,7 +117,7 @@ def import_excel_file(file_path, roles: AccountRoles, hint=None, bit_card_accoun
 
 def parse_bit_csv(file_path, account_id, roles: AccountRoles):
     """
-    Done Bit lines, booked by payment method:
+    Done (Completed) Bit lines, booked by payment method:
     - Bit balance -> transit account; card -> `account_id` (the uploader's card);
       bank account -> the bank account (roles 'transit' and 'bank').
     - A withdrawal to the bank account becomes two lines: out of transit, into the bank.
@@ -122,7 +125,7 @@ def parse_bit_csv(file_path, account_id, roles: AccountRoles):
     bank_account, transit_account = roles.require("bank"), roles.require("transit")
     transactions = []
     for row in bit.parse(_read(file_path)).rows:
-        if row.status.lower() != 'done':
+        if row.status.lower() not in BIT_DONE:
             continue
         amount_val = float(row.amount)
         if amount_val == 0:
@@ -145,16 +148,16 @@ def parse_bit_csv(file_path, account_id, roles: AccountRoles):
                 'status': 'confirmed'
             }
 
-        if row.payment_method == BIT_BANK_ACCOUNT:
+        if row.payment_method in BIT_BANK_ACCOUNT:
             if 'withdrawal' in row.description.lower():
                 # Transfer from transit to the bank: out of one, into the other.
                 transactions.append(line(transit_account, -abs(amount_val)))
                 transactions.append(line(bank_account, abs(amount_val)))
                 continue
             target_account = bank_account
-        elif row.payment_method == BIT_CARD:
+        elif row.payment_method in BIT_CARD:
             target_account = account_id
-        elif row.payment_method == BIT_BALANCE:
+        elif row.payment_method in BIT_BALANCE:
             target_account = transit_account
         else:
             logger.warning(f"Unknown payment method in Bit CSV: {row.payment_method}")

@@ -36,13 +36,13 @@ class IsracardSection(StrEnum):
 
 class IsracardRow(_Record):
     section: IsracardSection
-    purchase_date: date
+    purchase_date: date | None  # None on the monthly repayment line (חיוב חודשי ק.)
     merchant: str
     amount: Decimal | None  # transaction amount, in `currency`
     currency: str | None
     charge_amount: Decimal | None  # this statement's charge, in `charge_currency`; None on pending lines
     charge_currency: str | None
-    voucher: str | None  # None on pending lines
+    voucher: str | None  # None on pending and repayment lines
     notes: str | None  # e.g. installment number, standing order, foreign site
     bank_charge_date: date | None  # outside-billing lines only
 
@@ -80,11 +80,13 @@ class LeumiStatement(_Statement):
 
 class BitRow(_Record):
     date: date
-    status: str  # "Done", "Expired", "Failed", ...
+    status: str  # as in the file: "Done" (older export) or "Completed" (newer), "Expired", "Failed", ...
     description: str
     amount: Decimal
     fee: Decimal | None
-    payment_method: str  # יתרה (Bit balance), כרטיס אשראי (card), חשבון בנק (bank account)
+    # As in the file: יתרה / Balance (Bit balance), כרטיס אשראי / Credit Card (card),
+    # חשבון בנק / Bank Account (bank account).
+    payment_method: str
     direction: str  # "Credit" or "Debit", as in the file
     counterparty: str
 

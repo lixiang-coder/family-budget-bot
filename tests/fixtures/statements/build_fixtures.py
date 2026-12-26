@@ -128,6 +128,25 @@ def isracard_statement_with_pending() -> list[list]:
     ]
 
 
+def isracard_statement_with_undated_row() -> list[list]:
+    """A month that starts with an undated repayment of a purchase listed in an earlier statement."""
+    return [
+        *_isracard_title("אוגוסט 2026", "₪ 262.00", "15.08"),
+        ["עסקאות למועד חיוב"],
+        ISRACARD_HEADER,
+        [None, "חיוב חודשי ק.", None, None, 50, "₪"],
+        ["01.07.26", "סופר לדוגמה", 180, "₪", 180, "₪", "4000001"],
+        ["02.07.26", "קפה הדגמה", 32, "₪", 32, "₪", "4000002"],
+        [None, 'סה"כ לחיוב החודש בכרטיס בש"ח', None, None, 262, "₪"],
+        [],
+        [],
+        ["עסקאות בחיוב מחוץ למועד"],
+        ISRACARD_HEADER_OUTSIDE,
+        ["10.07.26", "STREAMING DEMO   AMSTERDAM", 39.9, "₪", 39.9, "₪", "5000001", 'אתר חו"ל', "12.07.26"],
+        *ISRACARD_FOOTER,
+    ]
+
+
 def build_isracard(name: str, rows: list[list]) -> None:
     wb = _workbook(ISRACARD_SHEET)
     _write_rows(wb.active, rows)
@@ -224,12 +243,36 @@ def build_bit(name: str) -> None:
     lines = [BIT_HEADER, *(", ".join(r) + ", " for r in BIT_ROWS), *BIT_FOOTER]
     (HERE / "bit" / name).write_text("﻿" + "\n".join(lines) + "\n", encoding="utf-8")
 
+# The newer export: other status, payment method and fee names, an empty first column,
+# "," separators, a blank line after every row, no BOM and a differently worded footer.
+BIT_NEW_HEADER = ",Status,Description,Commission Amount,Amount,Payment Method,Credit/Debit,From/To,Date"
+BIT_NEW_ROWS = [
+    # Status, Description, Commission, Amount, Payment method, Credit/Debit, From/To, Date
+    ("Completed", "העברת כספים bit", "", "150", "Balance", "Credit", "ישראל ישראלי", "03.07.26"),
+    ("Completed", "תשלום ב-bit", "1.5", "80", "Credit Card", "Debit", "מסעדה לדוגמה", "05.07.26"),
+    ("Completed", "Withdrawal to bank account", "", "300", "Bank Account", "Credit", "ישראל ישראלי", "10.07.26"),
+    ("Completed", "העברת כספים bit", "", "45.5", "Balance", "Debit", "Иван Петров", "12.07.26"),
+    ("Expired", "העברת כספים bit", "", "60", "Balance", "Debit", "משה לוי", "18.07.26"),
+]
+BIT_NEW_FOOTER = [
+    "Important to know:",
+    "1. The transaction details in these data files were generated automatically.",
+    "2. Please exercise appropriate discretion when sharing the files (such as on a PC⹁ USB⹁ cloud services⹁ etc.).",
+]
+
+
+def build_bit_new(name: str) -> None:
+    lines = [BIT_NEW_HEADER, *("," + ",".join(r) for r in BIT_NEW_ROWS), *BIT_NEW_FOOTER]
+    (HERE / "bit" / name).write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+
 
 def main() -> None:
     build_isracard("1111_06_2026.xlsx", isracard_statement())
     build_isracard("1111_07_2026_with_pending.xlsx", isracard_statement_with_pending())
+    build_isracard("1111_08_2026_with_undated_row.xlsx", isracard_statement_with_undated_row())
     build_leumi("FibiSave0000_06.xls")
     build_bit("bit_transactions_2026.csv")
+    build_bit_new("bit_transactions_2026_new_format.csv")
     print("built:", *sorted(str(p.relative_to(HERE)) for p in HERE.rglob("*") if p.suffix in {".xlsx", ".xls", ".csv"}))
 
 

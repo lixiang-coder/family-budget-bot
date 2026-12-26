@@ -29,8 +29,10 @@ UPDATE = os.environ.get("UPDATE_GOLDENS") == "1"
 CASES: dict[str, Callable[[bytes], BaseModel]] = {
     "isracard/1111_06_2026.xlsx": isracard.parse,
     "isracard/1111_07_2026_with_pending.xlsx": isracard.parse,
+    "isracard/1111_08_2026_with_undated_row.xlsx": isracard.parse,
     "leumi/FibiSave0000_06.xls": leumi.parse,
     "bit/bit_transactions_2026.csv": bit.parse,
+    "bit/bit_transactions_2026_new_format.csv": bit.parse,
 }
 
 
@@ -112,6 +114,28 @@ def test_isracard_keeps_pending_lines_without_voucher_or_charge() -> None:
     assert statement.billing_date == date(2026, 7, 15)
 
 
+def test_isracard_undated_row_is_kept_and_does_not_end_the_table() -> None:
+    statement = isracard.parse(_read("isracard/1111_08_2026_with_undated_row.xlsx"))
+    assert [(r.section, r.purchase_date, r.voucher, r.charge_amount) for r in statement.rows] == [
+        (IsracardSection.BILLING, None, None, Decimal("50")),
+        (IsracardSection.BILLING, date(2026, 7, 1), "4000001", Decimal("180")),
+        (IsracardSection.BILLING, date(2026, 7, 2), "4000002", Decimal("32")),
+        (IsracardSection.OUTSIDE_BILLING, date(2026, 7, 10), "5000001", Decimal("39.9")),
+    ]
+    assert (statement.period_start, statement.period_end) == (date(2026, 7, 1), date(2026, 7, 10))
+    billing = [r.charge_amount for r in statement.rows if r.section is IsracardSection.BILLING]
+    assert sum(billing) == statement.statement_total
+
+
+def test_isracard_totals_row_with_a_curly_quote_is_not_a_line() -> None:
+    data = _xlsx([
+        ["תאריך רכישה", "שם בית עסק", "סכום עסקה", "מטבע עסקה", "סכום חיוב", "מטבע חיוב", "מס' שובר"],
+        ["02.05.26", "סופר", 10, "₪", 10, "₪", "1"],
+        [None, "סה”כ עסקאות לידיעה", None, None, 10, "₪"],
+    ])
+    assert [r.voucher for r in isracard.parse(data).rows] == ["1"]
+
+
 def _xlsx(rows: list[list]) -> bytes:
     wb = Workbook()
     for r, row in enumerate(rows, start=1):
@@ -190,3 +214,14 @@ def test_bit_row_fields() -> None:
         "direction": "Debit",
         "counterparty": "Иван Петров",
     }
+
+
+def test_bit_new_format_keeps_its_own_values_and_the_fee() -> None:
+    rows = bit.parse(_read("bit/bit_transactions_2026_new_format.csv")).rows
+    assert [(r.status, r.payment_method, r.fee) for r in rows] == [
+        ("Completed", "Balance", None),
+        ("Completed", "Credit Card", Decimal("1.5")),
+        ("Completed", "Bank Account", None),
+        ("Completed", "Balance", None),
+        ("Expired", "Balance", None),
+    ]
