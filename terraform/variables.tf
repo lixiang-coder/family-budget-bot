@@ -32,3 +32,9 @@ variable "card_owners" {
   description = "Card owner name -> last 4 digits of their cards; new cards go to the end of the list"
   sensitive   = true
 }
+
+variable "neon_database_url" {
+  type        = string
+  description = "Connection string of the Neon database"
+  sensitive   = true
+}
