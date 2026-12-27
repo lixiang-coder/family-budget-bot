@@ -1,5 +1,6 @@
 """The upload script picks the statements from the bank folder and names their bank."""
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -50,6 +51,55 @@ def test_sends_only_new_and_changed_statements(tmp_path: Path, monkeypatch: pyte
     upload.reset_mock()
     assert script.upload_statements(tmp_path, "bucket", state) == 1
     assert upload.call_args.args[0] == december
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "expected"),
+    [
+        ("isracard", "1111_12_2026.xlsx", "1111_2026_12.xlsx"),
+        ("isracard", "1111_2026_12.xlsx", "1111_2026_12.xlsx"),
+        ("isracard", "1111_2012_12.xlsx", "1111_2012_12.xlsx"),
+        ("isracard", "1111_13_2026.xlsx", "1111_13_2026.xlsx"),
+        ("leumi", "1111_12_2026.xls", "1111_12_2026.xls"),
+        ("bit", "bit_transactions_2026.csv", "bit_transactions_2026.csv"),
+    ],
+)
+def test_only_the_isracard_bank_name_is_changed(source: str, name: str, expected: str) -> None:
+    assert script.build_file_name(source, Path(name)) == expected
+
+
+def test_a_statement_already_sent_is_not_sent_again_under_the_bank_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "IsraCard").mkdir()
+    renamed = tmp_path / "IsraCard/1111_2026_12.xlsx"
+    renamed.write_text("december")
+    state = tmp_path / "state.json"
+    upload = MagicMock()
+    monkeypatch.setattr(script, "upload_file_to_s3", upload)
+    assert script.upload_statements(tmp_path, "bucket", state) == 1
+
+    renamed.rename(tmp_path / "IsraCard/1111_12_2026.xlsx")
+    assert script.upload_statements(tmp_path, "bucket", state) == 0
+
+
+@pytest.mark.parametrize("newest", ["1111_2026_12.xlsx", "1111_12_2026.xlsx"])
+def test_the_newest_file_of_a_statement_is_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newest: str
+) -> None:
+    (tmp_path / "IsraCard").mkdir()
+    for name in ("1111_2026_12.xlsx", "1111_12_2026.xlsx"):
+        path = tmp_path / "IsraCard" / name
+        path.write_text(name)
+        modified = 2000 if name == newest else 1000
+        os.utime(path, (modified, modified))
+    state = tmp_path / "state.json"
+    upload = MagicMock()
+    monkeypatch.setattr(script, "upload_file_to_s3", upload)
+
+    assert script.upload_statements(tmp_path, "bucket", state) == 1
+    assert upload.call_args.args == (tmp_path / "IsraCard" / newest, "bucket", "source=isracard/1111_2026_12.xlsx", {})
+    assert script.upload_statements(tmp_path, "bucket", state) == 0
 
 
 def test_a_failed_statement_is_sent_again_next_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
