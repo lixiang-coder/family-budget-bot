@@ -22,6 +22,7 @@ dependencies = [
 ingestion = [
     "openpyxl>=3.1.5",
     "pandas>=3.0.3",
+    "psycopg[binary]>=3.3.4",
     "pyarrow>=21",
     "pydantic>=2.14.4",
     "xlrd>=2.0.2",
