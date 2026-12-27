@@ -133,6 +133,11 @@ resource "aws_s3_object" "anonymize_statements_zip" {
   key         = "lambda/anonymize_statements.zip"
   source      = "${path.module}/../dist/anonymize_statements.zip"
   source_hash = filemd5("${path.module}/../dist/anonymize_statements.zip")
+
+  # GitHub Actions replaces the package after the first upload.
+  lifecycle {
+    ignore_changes = [source_hash, tags_all]
+  }
 }
 
 data "aws_iam_policy_document" "anonymize_statements_assume_role" {
@@ -203,6 +208,11 @@ resource "aws_lambda_function" "anonymize_statements" {
     variables = {
       CARD_OWNERS = jsonencode(var.card_owners)
     }
+  }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
   }
 }
 
@@ -276,6 +286,11 @@ resource "aws_lambda_function" "load_statements" {
       NEON_DATABASE_URL = var.neon_database_url
     }
   }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
+  }
 }
 
 resource "aws_lambda_permission" "load_statements" {
@@ -306,4 +321,69 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
     aws_lambda_permission.anonymize_statements,
     aws_lambda_permission.load_statements
   ]
+}
+
+# Lets GitHub Actions sign in to AWS with short-lived tokens instead of keys.
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+data "aws_iam_policy_document" "github_lambda_deploy_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    # Only the develop branch of this repository; change it to main together with deploy_lambda.yaml.
+    # The numbers are GitHub's permanent ids of the owner and the repository.
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:shdrn2402@48353042/family-budget-bot@698203800:ref:refs/heads/develop"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_lambda_deploy" {
+  name               = local.iam_github_lambda_deploy_name
+  assume_role_policy = data.aws_iam_policy_document.github_lambda_deploy_assume_role.json
+}
+
+data "aws_iam_policy_document" "github_lambda_deploy_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:PutObject",
+      # Lambda reads the package with the rights of the caller.
+      "s3:GetObject",
+      "s3:GetObjectVersion"
+    ]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/${aws_s3_object.anonymize_statements_zip.key}"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "lambda:UpdateFunctionCode"
+    ]
+    resources = [
+      aws_lambda_function.anonymize_statements.arn,
+      aws_lambda_function.load_statements.arn
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "github_lambda_deploy_policy" {
+  name   = local.iam_github_lambda_deploy_policy
+  role   = aws_iam_role.github_lambda_deploy.name
+  policy = data.aws_iam_policy_document.github_lambda_deploy_policy.json
 }

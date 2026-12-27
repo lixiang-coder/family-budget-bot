@@ -10,6 +10,9 @@ locals {
   iam_load_statements_policy  = "${var.project_name}-load-statements-policy-${var.environment}"
   lambda_load_statements_name = "${var.project_name}-load-statements-${var.environment}"
 
+  iam_github_lambda_deploy_name   = "${var.project_name}-github-lambda-deploy-${var.environment}"
+  iam_github_lambda_deploy_policy = "${var.project_name}-github-lambda-deploy-policy-${var.environment}"
+
   common_tags = {
     Project     = var.project_name
     Environment = var.environment
