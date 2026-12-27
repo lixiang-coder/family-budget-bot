@@ -14,7 +14,7 @@ import pandas as pd
 from budget_core.models import LeumiRow, LeumiStatement
 from budget_core.parsers._cells import is_blank, period, text, to_date, to_date_or_none, to_decimal, to_decimal_or_none
 
-PARSER_VERSION = "1.0.0"
+PARSER_VERSION = "1.1.0"
 SOURCE = "leumi"
 
 logger = logging.getLogger(__name__)
@@ -22,10 +22,14 @@ logger = logging.getLogger(__name__)
 SHEET = "Activities"
 DATE_FORMAT = "%d/%m/%Y"
 OPENING_BALANCE = "OPENING BALANCE"
+CODE_COLUMNS = ("Code", "Activity Type")  # the operation code: old and new column name
 
 
 def parse(data: bytes) -> LeumiStatement:
     df = pd.read_excel(io.BytesIO(data), sheet_name=SHEET, header=1, engine="xlrd")
+    code_column = next((c for c in CODE_COLUMNS if c in df.columns), None)
+    if code_column is None:
+        logger.warning("Leumi statement has no operation code column")
 
     rows: list[LeumiRow] = []
     opening_balance = None
@@ -54,7 +58,7 @@ def parse(data: bytes) -> LeumiStatement:
             debit=debit,
             balance=to_decimal_or_none(record.get("Balance")),
             reference=_code(record.get("Reference")),
-            code=_code(record.get("Code")),
+            code=_code(record.get(code_column)),
         ))
 
     start, end = period([r.date for r in rows])

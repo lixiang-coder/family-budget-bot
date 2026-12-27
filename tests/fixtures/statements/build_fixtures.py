@@ -185,10 +185,23 @@ def leumi_rows() -> list[list]:
     ]
 
 
-def build_leumi(name: str) -> None:
+# The newer export: "Code" is called "Activity Type", the columns are in another order
+# and there is no blank line under the header.
+LEUMI_NEW_HEADER = [
+    None, "Date", "Activity Type", "Transaction", "Reference", "Credit", "Debit", "Value date", "Balance",
+]
+
+
+def leumi_rows_new_layout() -> list[list]:
+    order = [LEUMI_HEADER.index("Code" if c == "Activity Type" else c) for c in LEUMI_NEW_HEADER]
+    data = [r for r in leumi_rows() if r and r is not LEUMI_HEADER]
+    return [[], LEUMI_NEW_HEADER, *([r[i] for i in order] for r in data)]
+
+
+def build_leumi(name: str, rows: list[list]) -> None:
     wb = _workbook("Activities")
     ws = wb.active
-    _write_rows(ws, leumi_rows())
+    _write_rows(ws, rows)
     for cells in ws.iter_rows():
         for cell in cells:
             if isinstance(cell.value, datetime):
@@ -270,7 +283,8 @@ def main() -> None:
     build_isracard("1111_06_2026.xlsx", isracard_statement())
     build_isracard("1111_07_2026_with_pending.xlsx", isracard_statement_with_pending())
     build_isracard("1111_08_2026_with_undated_row.xlsx", isracard_statement_with_undated_row())
-    build_leumi("FibiSave0000_06.xls")
+    build_leumi("FibiSave0000_06.xls", leumi_rows())
+    build_leumi("FibiSave0000_06_new_format.xls", leumi_rows_new_layout())
     build_bit("bit_transactions_2026.csv")
     build_bit_new("bit_transactions_2026_new_format.csv")
     print("built:", *sorted(str(p.relative_to(HERE)) for p in HERE.rglob("*") if p.suffix in {".xlsx", ".xls", ".csv"}))

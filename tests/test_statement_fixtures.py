@@ -36,6 +36,7 @@ CASES: dict[str, Callable[[Path], list[dict[str, Any]]]] = {
     "isracard/1111_07_2026_with_pending.xlsx": lambda p: parse_isracard(str(p), account_id=CARD_ACCOUNT_ID),
     "isracard/1111_08_2026_with_undated_row.xlsx": lambda p: parse_isracard(str(p), account_id=CARD_ACCOUNT_ID),
     "leumi/FibiSave0000_06.xls": lambda p: parse_leumi(str(p), ROLES),
+    "leumi/FibiSave0000_06_new_format.xls": lambda p: parse_leumi(str(p), ROLES),
     "bit/bit_transactions_2026.csv": lambda p: parse_bit_csv(str(p), account_id=BIT_CARD_ACCOUNT_ID, roles=ROLES),
     "bit/bit_transactions_2026_new_format.csv": lambda p: parse_bit_csv(
         str(p), account_id=BIT_CARD_ACCOUNT_ID, roles=ROLES
