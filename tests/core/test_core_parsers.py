@@ -31,6 +31,7 @@ CASES: dict[str, Callable[[bytes], BaseModel]] = {
     "isracard/1111_07_2026_with_pending.xlsx": isracard.parse,
     "isracard/1111_08_2026_with_undated_row.xlsx": isracard.parse,
     "leumi/FibiSave0000_06.xls": leumi.parse,
+    "leumi/FibiSave0000_06_new_format.xls": leumi.parse,
     "bit/bit_transactions_2026.csv": bit.parse,
     "bit/bit_transactions_2026_new_format.csv": bit.parse,
 }
@@ -190,6 +191,14 @@ def test_leumi_amounts_are_exact_decimals() -> None:
     rows = leumi.parse(_read("leumi/FibiSave0000_06.xls")).rows
     fee = next(r for r in rows if r.description.startswith("ACCOUNT FEE"))
     assert (fee.debit, fee.credit) == (Decimal("0.35"), None)
+
+
+def test_leumi_new_header_gives_the_same_rows_with_their_codes() -> None:
+    """The bank renamed "Code" to "Activity Type" and reordered the columns."""
+    old = leumi.parse(_read("leumi/FibiSave0000_06.xls"))
+    new = leumi.parse(_read("leumi/FibiSave0000_06_new_format.xls"))
+    assert [r.code for r in new.rows] == ["469", "470", "175", "120", "106", "106", "470", "571", "211"]
+    assert new == old
 
 
 # --- Bit -----------------------------------------------------------------------------
