@@ -48,7 +48,8 @@ Each stage ends in a deployable state with the bot still working. Known problems
 
 ## Stage 4: Warehouse and dbt
 *Goal: business logic moves into tested SQL models.*
-- [ ] An idempotent loader appends bronze into `raw` tables.
+- [x] A Lambda loads each anonymized copy into the `raw_` tables and replaces the rows of a replaced file (#98).
+- [ ] Terraform: S3 notifications on `anonymized/` start the loader.
 - [ ] dbt models: staging, then deduplication, reconciliation, internal transfers and categorization, then marts (transactions, period summaries, wallet balances, data completeness, anomalies).
 - [ ] Category overrides with an explicit scope (one transaction or a whole merchant), which resolves the global alias overwrite (#37).
 - [ ] `dbt build` runs in CI on the scenario fixtures; the dbt docs site is published.

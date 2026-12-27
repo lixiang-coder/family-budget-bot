@@ -667,6 +667,7 @@ dev = [
     { name = "openpyxl" },
     { name = "pandas" },
     { name = "pre-commit" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pytest" },
@@ -677,6 +678,7 @@ dev = [
 ingestion = [
     { name = "openpyxl" },
     { name = "pandas" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "xlrd" },
@@ -702,6 +704,7 @@ dev = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=3.0.3" },
     { name = "pre-commit", specifier = ">=4.7.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pyarrow", specifier = ">=21" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pytest", specifier = ">=9.0.3" },
@@ -712,6 +715,7 @@ dev = [
 ingestion = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=3.0.3" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pyarrow", specifier = ">=21" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "xlrd", specifier = ">=2.0.2" },

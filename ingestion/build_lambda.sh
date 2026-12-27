@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/anonymize_statements.zip: the locked dependencies, budget_core/ and ingestion/.
+# Builds dist/anonymize_statements.zip, the package of both functions: the locked dependencies, budget_core/ and ingestion/.
 # The binaries are for the Lambda runtime (Python 3.12, x86_64), whatever this machine runs.
 # boto3 is left out: the runtime has it.
 set -euo pipefail
