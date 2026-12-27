@@ -6,6 +6,10 @@ locals {
   iam_anonymize_statements_policy  = "${var.project_name}-anonymize-statements-policy-${var.environment}"
   lambda_anonymize_statements_name = "${var.project_name}-anonymize-statements-${var.environment}"
 
+  iam_load_statements_name    = "${var.project_name}-load-statements-${var.environment}"
+  iam_load_statements_policy  = "${var.project_name}-load-statements-policy-${var.environment}"
+  lambda_load_statements_name = "${var.project_name}-load-statements-${var.environment}"
+
   common_tags = {
     Project     = var.project_name
     Environment = var.environment

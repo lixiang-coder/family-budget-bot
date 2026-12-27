@@ -214,6 +214,78 @@ resource "aws_lambda_permission" "anonymize_statements" {
   source_arn    = aws_s3_bucket.data_landing_zone.arn
 }
 
+data "aws_iam_policy_document" "load_statements_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "load_statements" {
+  name               = local.iam_load_statements_name
+  assume_role_policy = data.aws_iam_policy_document.load_statements_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "load_statements" {
+  name              = "/aws/lambda/${local.lambda_load_statements_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "load_statements_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:GetObject"
+    ]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/anonymized/*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.load_statements.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "load_statements_policy" {
+  name   = local.iam_load_statements_policy
+  role   = aws_iam_role.load_statements.name
+  policy = data.aws_iam_policy_document.load_statements_policy.json
+}
+
+resource "aws_lambda_function" "load_statements" {
+  function_name     = local.lambda_load_statements_name
+  role              = aws_iam_role.load_statements.arn
+  s3_bucket         = aws_s3_object.anonymize_statements_zip.bucket
+  s3_key            = aws_s3_object.anonymize_statements_zip.key
+  s3_object_version = aws_s3_object.anonymize_statements_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "ingestion.load.handler"
+  memory_size       = 512
+  timeout           = 60
+
+  environment {
+    variables = {
+      NEON_DATABASE_URL = var.neon_database_url
+    }
+  }
+}
+
+resource "aws_lambda_permission" "load_statements" {
+  statement_id  = "AllowExecutionFromS3Bucket"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.load_statements.function_name
+  principal     = "s3.amazonaws.com"
+  source_arn    = aws_s3_bucket.data_landing_zone.arn
+}
+
 resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
   bucket = aws_s3_bucket.data_landing_zone.id
 
@@ -224,5 +296,14 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
     filter_prefix = "source%3D"
   }
 
-  depends_on = [aws_lambda_permission.anonymize_statements]
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.load_statements.arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "anonymized/"
+  }
+
+  depends_on = [
+    aws_lambda_permission.anonymize_statements,
+    aws_lambda_permission.load_statements
+  ]
 }
