@@ -1,19 +1,19 @@
 name: Deploy Lambda
 
 # Builds the package of both ingestion functions and puts it into AWS.
-# The bot has its own pipeline in deploy.yaml. The code is already tested here:
-# branch protection lets a change into main only after Run Tests.
+# The bot has its own pipeline in deploy.yaml.
+#
+# Runs from develop until the bot moves to the new code. Then change the branch to
+# main here and in the role's trust policy (terraform/main.tf).
 on:
   push:
     branches:
-      - main
+      - develop
     paths:
       - "ingestion/**"
       - "budget_core/**"
       - "uv.lock"
-  # Manual start, for example right after the AWS role is created. The role
-  # trusts only main, so a start from another branch gets no access.
-  workflow_dispatch:
+      - ".github/workflows/deploy_lambda.yaml"
 
 permissions:
   contents: read
@@ -26,12 +26,12 @@ concurrency:
 jobs:
   deploy-lambda:
     name: Build and Deploy Lambda
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write # lets the job ask GitHub for the OIDC token that AWS checks
     env:
+      ROLE_ARN: ${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}
       # Same names as in terraform/locals.tf: <project_name>-<name>-<environment>.
       BUCKET: family-budget-landing-zone-prod
       FUNCTIONS: family-budget-anonymize-statements-prod family-budget-load-statements-prod
@@ -45,20 +45,35 @@ jobs:
         with:
           enable-cache: true
 
+      # develop has no branch protection, so the package is tested here as well.
+      - name: Test the package code
+        run: |
+          uv sync --frozen
+          uv run pytest tests/ingestion tests/core
+
       - name: Build the package
         run: ingestion/build_lambda.sh
 
+      # Before the first deploy the role does not exist yet; that is not a failure.
+      - name: Check that the AWS role is set up
+        run: |
+          if [[ -z "$ROLE_ARN" ]]; then
+            echo "::notice::AWS_LAMBDA_DEPLOY_ROLE_ARN is not set, nothing was deployed. Set it and re-run this job."
+          fi
+
       # The role ARN is a secret and the account ID is masked: the logs are public.
       - name: Sign in to AWS
+        if: env.ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE_ARN }}
           aws-region: eu-central-1
           mask-aws-account-id: true
 
       # AWS answers update-function-code with the whole configuration, including
       # the environment variables of the function. `--query` keeps them out of the logs.
       - name: Upload the package and update the functions
+        if: env.ROLE_ARN != ''
         run: |
           version="$(aws s3api put-object --bucket "$BUCKET" --key "$PACKAGE_KEY" \
             --body dist/anonymize_statements.zip --query VersionId --output text)"

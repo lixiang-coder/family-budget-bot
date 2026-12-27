@@ -63,7 +63,7 @@ The project features a fully automated CI/CD pipeline configured via GitHub Acti
     *   Launches services using `docker compose` in detached mode.
 
 ### Lambda Functions
-A separate workflow, `deploy_lambda.yaml`, runs on pushes to `main` that change `ingestion/`, `budget_core/` or `uv.lock`, or when started by hand from the Actions tab. It builds the package with `ingestion/build_lambda.sh`, puts it into the landing bucket and updates both functions. It signs in to AWS through an IAM role (OIDC), so the repository holds no AWS keys; the role ARN is in the `AWS_LAMBDA_DEPLOY_ROLE_ARN` secret.
+A separate workflow, `deploy_lambda.yaml`, runs on pushes to `develop` that change `ingestion/`, `budget_core/`, `uv.lock` or the workflow itself. When the bot moves to the new code, change the branch to `main` in the workflow and in the role's trust policy (`terraform/main.tf`). It tests the package code, builds the package with `ingestion/build_lambda.sh`, puts it into the landing bucket and updates both functions. It signs in to AWS through an IAM role (OIDC), so the repository holds no AWS keys; the role ARN is in the `AWS_LAMBDA_DEPLOY_ROLE_ARN` secret. Without that secret the package is only built. After the first upload Terraform leaves the package alone.
 
 > [!NOTE]
 > Don't put `[skip ci]` in commit messages or PR titles. It skips the whole pipeline, including **Run Tests**, which branch protection requires, so the PR can't be merged. Docs-only changes are detected automatically and don't deploy.

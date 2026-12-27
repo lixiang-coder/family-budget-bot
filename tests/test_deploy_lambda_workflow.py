@@ -21,13 +21,33 @@ def _commands() -> str:
     return "\n".join(step.get("run", "") for step in _job()["steps"])
 
 
-def test_only_package_changes_on_main_start_a_deploy() -> None:
+def test_only_package_changes_on_develop_start_a_deploy() -> None:
     workflow = _workflow()
     # PyYAML (YAML 1.1) parses the bare key `on` as boolean True.
     triggers = workflow.get("on", workflow.get(True))
-    assert set(triggers) == {"push", "workflow_dispatch"}
-    assert triggers["push"] == {"branches": ["main"], "paths": ["ingestion/**", "budget_core/**", "uv.lock"]}
-    assert _job()["if"] == "github.ref == 'refs/heads/main'"
+    assert set(triggers) == {"push"}
+    assert triggers["push"] == {
+        "branches": ["develop"],
+        "paths": ["ingestion/**", "budget_core/**", "uv.lock", ".github/workflows/deploy_lambda.yaml"],
+    }
+
+
+def test_the_role_trusts_the_branch_that_deploys() -> None:
+    workflow = _workflow()
+    branch = workflow.get("on", workflow.get(True))["push"]["branches"][0]
+    main = (ROOT / "terraform" / "main.tf").read_text(encoding="utf-8")
+    assert f":ref:refs/heads/{branch}\"]" in main
+
+
+def test_package_code_is_tested_before_the_deploy() -> None:
+    commands = _commands()
+    assert commands.index("pytest tests/ingestion tests/core") < commands.index("build_lambda.sh")
+
+
+def test_without_the_role_secret_nothing_is_deployed_and_the_run_does_not_fail() -> None:
+    steps = {step.get("name"): step for step in _job()["steps"]}
+    for name in ("Sign in to AWS", "Upload the package and update the functions"):
+        assert steps[name]["if"] == "env.ROLE_ARN != ''"
 
 
 def test_only_the_deploy_job_can_ask_for_an_oidc_token() -> None:
@@ -41,7 +61,8 @@ def test_a_running_deploy_is_never_cancelled() -> None:
 
 def test_aws_access_is_a_role_without_keys_and_the_account_stays_hidden() -> None:
     sign_in = next(s for s in _job()["steps"] if "configure-aws-credentials" in s.get("uses", ""))
-    assert sign_in["with"]["role-to-assume"] == "${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}"
+    assert _job()["env"]["ROLE_ARN"] == "${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}"
+    assert sign_in["with"]["role-to-assume"] == "${{ env.ROLE_ARN }}"
     assert sign_in["with"]["mask-aws-account-id"] is True
     text = WORKFLOW_PATH.read_text(encoding="utf-8")
     assert "access-key" not in text

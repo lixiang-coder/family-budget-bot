@@ -13,3 +13,9 @@ output "s3_bucket_name" {
   description = "S3 bucket name for data landing zone"
   value       = aws_s3_bucket.data_landing_zone.bucket
 }
+
+output "github_lambda_deploy_role_arn" {
+  description = "Role for the AWS_LAMBDA_DEPLOY_ROLE_ARN secret of the GitHub repository"
+  value       = aws_iam_role.github_lambda_deploy.arn
+  sensitive   = true
+}
