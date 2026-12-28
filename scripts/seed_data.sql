@@ -43,10 +43,12 @@ INSERT INTO budget.categories (id, name, parent_id) VALUES
 (27, '{"en": "Public Transport & Taxi", "ru": "Общественный транспорт и такси"}', 5),
 (28, '{"en": "Car Maintenance & Repairs", "ru": "Сервис и ремонт авто"}', 5),
 (29, '{"en": "Car Insurance & Licensing", "ru": "Страховка и налоги на авто"}', 5),
+(47, '{"en": "Parking & Tolls", "ru": "Парковки и платные дороги"}', 5),
 
 -- Kids (6)
 (30, '{"en": "Daycare & Education", "ru": "Садик и учеба"}', 6),
 (31, '{"en": "Toys & Clothes", "ru": "Игрушки и одежда"}', 6),
+(45, '{"en": "Activities & Clubs", "ru": "Кружки и занятия"}', 6),
 
 -- Lifestyle (7)
 (32, '{"en": "Health & Beauty", "ru": "Здоровье и красота"}', 7),
@@ -57,6 +59,7 @@ INSERT INTO budget.categories (id, name, parent_id) VALUES
 (37, '{"en": "Hobbies & Sport", "ru": "Хобби и спорт"}', 7),
 (38, '{"en": "Marketplaces & Online Shopping", "ru": "Маркетплейсы и онлайн-магазины"}', 7),
 (39, '{"en": "Education & Courses", "ru": "Обучение и курсы"}', 7),
+(46, '{"en": "Medicine & Pharmacy", "ru": "Медицина и аптека"}', 7),
 
 -- Financial (8)
 (40, '{"en": "Loans & Debt", "ru": "Кредиты и долги"}', 8),
