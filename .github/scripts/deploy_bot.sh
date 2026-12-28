@@ -7,11 +7,11 @@
 # --query keeps them out.
 set -euo pipefail
 
-: "${BUCKET:?}" "${BOT_FUNCTION:?}" "${MIGRATE_FUNCTION:?}" "${BACKUP_FUNCTION:?}" "${PARAMETERS_PREFIX:?}"
+: "${BUCKET:?}" "${BOT_FUNCTION:?}" "${MIGRATE_FUNCTION:?}" "${BACKUP_FUNCTION:?}" "${ALERT_FUNCTION:?}" "${PARAMETERS_PREFIX:?}"
 
 # Until `terraform apply` creates the functions there is nothing to deploy to, and the role has no
 # rights to them yet. That is not a failure.
-for function in "$BOT_FUNCTION" "$MIGRATE_FUNCTION" "$BACKUP_FUNCTION"; do
+for function in "$BOT_FUNCTION" "$MIGRATE_FUNCTION" "$BACKUP_FUNCTION" "$ALERT_FUNCTION"; do
   if ! answer="$(aws lambda get-function-configuration --function-name "$function" \
       --query FunctionName --output text 2>&1)"; then
     if [[ "$answer" == *"(ResourceNotFoundException)"* || "$answer" == *"(AccessDeniedException)"* ]]; then
@@ -49,6 +49,7 @@ put_parameter telegram-token "$TELEGRAM_TOKEN"
 put_parameter allowed-user-ids "$ALLOWED_USER_IDS"
 
 version="$(upload maintenance.zip)"
+update "$ALERT_FUNCTION" maintenance.zip "$version"
 update "$BACKUP_FUNCTION" maintenance.zip "$version"
 update "$MIGRATE_FUNCTION" maintenance.zip "$version"
 

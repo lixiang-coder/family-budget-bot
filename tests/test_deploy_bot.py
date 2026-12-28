@@ -31,7 +31,7 @@ def _deploy(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str
     calls.touch()
     settings = {
         "PATH": f"{aws.parent}:{os.environ['PATH']}", "CALLS": str(calls), "BUCKET": "bucket", "BOT_FUNCTION": "the-bot",
-        "MIGRATE_FUNCTION": "the-migration", "BACKUP_FUNCTION": "the-backup", "PARAMETERS_PREFIX": "/p", **SECRETS,
+        "MIGRATE_FUNCTION": "the-migration", "BACKUP_FUNCTION": "the-backup", "ALERT_FUNCTION": "the-alert", "PARAMETERS_PREFIX": "/p", **SECRETS,
     }
     result = subprocess.run([str(SCRIPT)], env=settings | env, capture_output=True, text=True)
     return result, calls.read_text().splitlines()
@@ -42,7 +42,7 @@ def test_the_bot_is_updated_last_after_the_migrations(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     steps = [
         "put-parameter --name /p/telegram-token", "put-parameter --name /p/allowed-user-ids",
-        "update-function-code --function-name the-backup", "update-function-code --function-name the-migration",
+        "update-function-code --function-name the-alert", "update-function-code --function-name the-backup", "update-function-code --function-name the-migration",
         "wait function-updated --function-name the-migration", "invoke --function-name the-migration",
         "update-function-code --function-name the-bot",
     ]

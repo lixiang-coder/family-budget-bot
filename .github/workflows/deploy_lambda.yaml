@@ -135,6 +135,7 @@ jobs:
           BOT_FUNCTION: family-budget-bot-prod
           MIGRATE_FUNCTION: family-budget-migrate-bot-prod
           BACKUP_FUNCTION: family-budget-backup-bot-prod
+          ALERT_FUNCTION: family-budget-alert-bot-prod
           PARAMETERS_PREFIX: /family-budget/prod/bot
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           ALLOWED_USER_IDS: ${{ secrets.ALLOWED_USER_IDS }}

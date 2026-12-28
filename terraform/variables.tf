@@ -50,9 +50,3 @@ variable "backup_schedule" {
   description = "When the bot's data is copied to S3 (EventBridge schedule, UTC)"
   default     = "cron(0 1 * * ? *)"
 }
-
-variable "alert_email" {
-  type        = string
-  description = "Address for the letters about a failed or missing backup"
-  sensitive   = true
-}

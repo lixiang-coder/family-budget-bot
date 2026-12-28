@@ -16,18 +16,17 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 from functools import lru_cache
 from typing import Any
 
-import boto3
 import httpx
 from telegram import Update
 from telegram.ext import Application, ApplicationBuilder
 from telegram.request import HTTPXRequest
 
 from bot.application import ALLOWED_UPDATES, register_handlers
-from bot.config import Config, parse_user_ids
+from bot.config import Config
+from bot.parameters import read_parameters
 from db import pool
 
 for _name in ("bot", "db"):
@@ -36,8 +35,6 @@ for _name in ("bot", "db"):
 logger = logging.getLogger(__name__)
 
 SECRET_HEADER = "x-telegram-bot-api-secret-token"  # Lambda sends header names in lower case
-TOKEN_PARAMETER = "telegram-token"
-USER_IDS_PARAMETER = "allowed-user-ids"
 DATABASE_TIMEOUT_SECONDS = 20
 MAX_CONNECTIONS = 5  # updates that Telegram sends at once, so also Lambda processes
 
@@ -53,14 +50,7 @@ class DatabaseUnavailableError(RuntimeError):
 @lru_cache(maxsize=1)
 def load_settings() -> None:
     """Reads the bot's secrets from the Parameter Store, once per process."""
-    prefix = os.environ["BOT_PARAMETERS_PREFIX"]
-    names = [f"{prefix}/{TOKEN_PARAMETER}", f"{prefix}/{USER_IDS_PARAMETER}"]
-    answer = boto3.client("ssm").get_parameters(Names=names, WithDecryption=True)
-    if answer["InvalidParameters"]:
-        raise RuntimeError(f"Missing in the Parameter Store: {', '.join(answer['InvalidParameters'])}")
-    values = {parameter["Name"]: parameter["Value"] for parameter in answer["Parameters"]}
-    Config.TELEGRAM_TOKEN = values[names[0]].strip()
-    Config.ALLOWED_USER_IDS = parse_user_ids(values[names[1]])
+    Config.TELEGRAM_TOKEN, Config.ALLOWED_USER_IDS = read_parameters()
 
 
 def webhook_secret(token: str) -> str:

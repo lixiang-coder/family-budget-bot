@@ -61,9 +61,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
     }
   }
 
-  # The backups overwrite the same objects: the current version and these older ones are kept.
+  # The backups overwrite the same objects: the current version and the older ones named here are kept.
   rule {
-    id     = "keep-3-daily-backups"
+    id     = "keep-2-daily-backups"
     status = "Enabled"
 
     filter {
@@ -71,7 +71,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
     }
 
     noncurrent_version_expiration {
-      newer_noncurrent_versions = 2
+      newer_noncurrent_versions = 1
       noncurrent_days           = 1
     }
   }
@@ -87,6 +87,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
     noncurrent_version_expiration {
       newer_noncurrent_versions = 1
       noncurrent_days           = 1
+    }
+  }
+
+  rule {
+    id     = "keep-1-manual-backup"
+    status = "Enabled"
+
+    filter {
+      prefix = local.s3_backup_manual_prefix
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
     }
   }
 
@@ -405,6 +418,13 @@ data "aws_iam_policy_document" "bot_policy" {
   statement {
     effect = "Allow"
     actions = [
+      "lambda:InvokeFunction"
+    ]
+    resources = [aws_lambda_function.backup_bot.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
       "logs:CreateLogStream",
       "logs:PutLogEvents"
     ]
@@ -435,6 +455,8 @@ resource "aws_lambda_function" "bot" {
       NEON_DATABASE_URL          = var.neon_database_url
       AWS_S3_LANDING_BUCKET_NAME = aws_s3_bucket.data_landing_zone.bucket
       BOT_TIMEZONE               = var.bot_timezone
+      # For /backup.
+      BACKUP_FUNCTION_NAME = aws_lambda_function.backup_bot.function_name
       # The Telegram token and the user IDs are there; GitHub Actions writes them.
       BOT_PARAMETERS_PREFIX = local.ssm_bot_prefix
     }
@@ -572,7 +594,8 @@ data "aws_iam_policy_document" "backup_bot_policy" {
     ]
     resources = [
       "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_daily_prefix}*",
-      "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_weekly_prefix}*"
+      "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_weekly_prefix}*",
+      "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_manual_prefix}*"
     ]
   }
   statement {
@@ -635,20 +658,79 @@ resource "aws_lambda_permission" "backup_bot" {
   source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
 }
 
-# AWS sends a letter to the address first; alarms arrive after the link in it is opened.
-resource "aws_sns_topic" "alerts" {
-  name = local.sns_alerts_name
+# The alarms about the nightly copy call this function, and it writes to the admin in Telegram.
+data "aws_iam_policy_document" "alert_bot_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
 }
 
-resource "aws_sns_topic_subscription" "alerts_email" {
-  topic_arn = aws_sns_topic.alerts.arn
-  protocol  = "email"
-  endpoint  = var.alert_email
+resource "aws_iam_role" "alert_bot" {
+  name               = local.iam_alert_bot_name
+  assume_role_policy = data.aws_iam_policy_document.alert_bot_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "alert_bot" {
+  name              = "/aws/lambda/${local.lambda_alert_bot_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "alert_bot_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameters"
+    ]
+    resources = local.ssm_bot_parameter_arns
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.alert_bot.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "alert_bot_policy" {
+  name   = local.iam_alert_bot_policy
+  role   = aws_iam_role.alert_bot.name
+  policy = data.aws_iam_policy_document.alert_bot_policy.json
+}
+
+resource "aws_lambda_function" "alert_bot" {
+  function_name     = local.lambda_alert_bot_name
+  role              = aws_iam_role.alert_bot.arn
+  s3_bucket         = aws_s3_object.maintenance_zip.bucket
+  s3_key            = aws_s3_object.maintenance_zip.key
+  s3_object_version = aws_s3_object.maintenance_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "maintenance.alert.handler"
+  memory_size       = 256
+  timeout           = 30
+
+  environment {
+    variables = {
+      BOT_PARAMETERS_PREFIX = local.ssm_bot_prefix
+    }
+  }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "backup_bot_failed" {
   alarm_name          = local.alarm_backup_bot_failed_name
-  alarm_description   = "The copy of the bot's data failed. Lambda tries twice more; the reason is in the function's log."
+  alarm_description   = "The nightly copy of the bot's data failed. Lambda tries twice more; the reason is in the function's log."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.backup_bot.function_name }
@@ -658,23 +740,47 @@ resource "aws_cloudwatch_metric_alarm" "backup_bot_failed" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [aws_lambda_function.alert_bot.arn]
 }
 
-# Also fires once right after it is created, until the first copy is made.
+# Counts the nightly copies that are in S3. A copy made by /backup has another key and does not count.
+resource "aws_cloudwatch_log_metric_filter" "backup_bot_written" {
+  name           = local.metric_backup_bot_written_name
+  log_group_name = aws_cloudwatch_log_group.backup_bot.name
+  pattern        = "\"Wrote ${local.s3_backup_daily_prefix}\""
+
+  metric_transformation {
+    name      = local.metric_backup_bot_written_name
+    namespace = var.project_name
+    value     = "1"
+  }
+}
+
 resource "aws_cloudwatch_metric_alarm" "backup_bot_missing" {
   alarm_name          = local.alarm_backup_bot_missing_name
-  alarm_description   = "The copy of the bot's data has not been started for 26 hours."
-  namespace           = "AWS/Lambda"
-  metric_name         = "Invocations"
-  dimensions          = { FunctionName = aws_lambda_function.backup_bot.function_name }
+  alarm_description   = "There has been no nightly copy of the bot's data for 26 hours."
+  namespace           = aws_cloudwatch_log_metric_filter.backup_bot_written.metric_transformation[0].namespace
+  metric_name         = aws_cloudwatch_log_metric_filter.backup_bot_written.metric_transformation[0].name
   statistic           = "Sum"
   period              = 3600
   evaluation_periods  = 26
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [aws_lambda_function.alert_bot.arn]
+}
+
+resource "aws_lambda_permission" "alert_bot" {
+  for_each = {
+    Failed  = aws_cloudwatch_metric_alarm.backup_bot_failed.arn
+    Missing = aws_cloudwatch_metric_alarm.backup_bot_missing.arn
+  }
+
+  statement_id  = "AllowExecutionFrom${each.key}Alarm"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.alert_bot.function_name
+  principal     = "lambda.alarms.cloudwatch.amazonaws.com"
+  source_arn    = each.value
 }
 
 # Lets GitHub Actions sign in to AWS with short-lived tokens instead of keys.
@@ -738,7 +844,8 @@ data "aws_iam_policy_document" "github_lambda_deploy_policy" {
       aws_lambda_function.load_statements.arn,
       aws_lambda_function.bot.arn,
       aws_lambda_function.migrate_bot.arn,
-      aws_lambda_function.backup_bot.arn
+      aws_lambda_function.backup_bot.arn,
+      aws_lambda_function.alert_bot.arn
     ]
   }
   # To see whether the functions exist and whether an update is finished.
@@ -750,7 +857,8 @@ data "aws_iam_policy_document" "github_lambda_deploy_policy" {
     resources = [
       aws_lambda_function.bot.arn,
       aws_lambda_function.migrate_bot.arn,
-      aws_lambda_function.backup_bot.arn
+      aws_lambda_function.backup_bot.arn,
+      aws_lambda_function.alert_bot.arn
     ]
   }
   statement {

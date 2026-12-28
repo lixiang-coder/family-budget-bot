@@ -5,8 +5,9 @@ from typing import Any
 
 import yaml
 
-from bot.webhook import TOKEN_PARAMETER, USER_IDS_PARAMETER
-from maintenance.backup import DAILY_KEY, WEEKLY_KEY
+from bot.parameters import TOKEN_PARAMETER, USER_IDS_PARAMETER
+from maintenance.alert import MISSING_ALARM
+from maintenance.backup import DAILY_KEY, MANUAL_KEY, WEEKLY_KEY
 
 ROOT: Path = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH: Path = ROOT / ".github" / "workflows" / "deploy_lambda.yaml"
@@ -119,7 +120,7 @@ def test_names_match_terraform() -> None:
     main = (ROOT / "terraform" / "main.tf").read_text(encoding="utf-8")
     env = _job()["env"]
     bot = _step("deploy-bot", BOT_STEP)["env"]
-    functions = [bot["BOT_FUNCTION"], bot["MIGRATE_FUNCTION"], bot["BACKUP_FUNCTION"]]
+    functions = [bot["BOT_FUNCTION"], bot["MIGRATE_FUNCTION"], bot["BACKUP_FUNCTION"], bot["ALERT_FUNCTION"]]
     for name in [env["BUCKET"], bot["BUCKET"], *env["FUNCTIONS"].split(), *functions]:
         middle = name.removeprefix("family-budget-").removesuffix("-prod")
         assert f'"${{var.project_name}}-{middle}-${{var.environment}}"' in names
@@ -128,9 +129,13 @@ def test_names_match_terraform() -> None:
     assert f'["{TOKEN_PARAMETER}", "{USER_IDS_PARAMETER}"]' in names
     for package in ("bot.zip", "maintenance.zip"):
         assert f'"lambda/{package}"' in main
-    for prefix, key in (("daily", DAILY_KEY), ("weekly", WEEKLY_KEY)):
+    for prefix, key in (("daily", DAILY_KEY), ("weekly", WEEKLY_KEY), ("manual", MANUAL_KEY)):
         assert key.startswith(re.search(rf's3_backup_{prefix}_prefix +?= "(.+)"', names).group(1))
-    for handler in ("bot.webhook.handler", "maintenance.migrate.handler", "maintenance.backup.handler"):
+    assert f"{MISSING_ALARM}-${{var.environment}}" in names
+    assert '"\\"Wrote ${local.s3_backup_daily_prefix}\\""' in main  # the log line of maintenance/backup.py
+    assert "\"Wrote %s:" in (ROOT / "maintenance" / "backup.py").read_text(encoding="utf-8")
+    functions = ("bot.webhook", "maintenance.migrate", "maintenance.backup", "maintenance.alert")
+    for handler in (f"{module}.handler" for module in functions):
         module, name = handler.rsplit(".", 1)
         assert callable(getattr(importlib.import_module(module), name))
         assert f'"{handler}"' in main

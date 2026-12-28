@@ -25,6 +25,8 @@ graph TD
     Schedule[Every night] --> Backup[Lambda: backup]
     DB --> Backup
     Backup --> |Dump| S3
+    Backup -.-> |Failed or missing| Alert[Lambda: alert]
+    Alert --> |Message| Telegram
 ```
 
 Nothing runs all the time: Telegram wakes the bot up, and the database sleeps when nobody uses it.
@@ -120,7 +122,7 @@ To change the schema, add a new revision (`uv run alembic revision -m "describe 
 docker compose exec -T budget_bot python scripts/load_household.py --dry-run - < household.yaml  # check first
 docker compose exec -T budget_bot python scripts/load_household.py - < household.yaml
 ```
-Loading is idempotent and never removes learned rules; it prints counts only. The `/backup` command also exports the current household in this format.
+Loading is idempotent and never removes learned rules; it prints counts only.
 
 ### 3. Running Locally without Docker (for debugging)
 Install Astral `uv` and run:
@@ -149,13 +151,14 @@ The same package has a second function, `ingestion.load.handler`. For every new 
 NEON_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
 ```
 
-The bot is three more functions, all created in `terraform/`:
+The bot is four more functions, all created in `terraform/`:
 
 | Function | Handler | What it does |
 | :--- | :--- | :--- |
 | `family-budget-bot-prod` | `bot.webhook.handler` | One Telegram message per call. Its address is public, so it answers 403 to everyone without Telegram's secret token. |
 | `family-budget-migrate-bot-prod` | `maintenance.migrate.handler` | Applies new migrations. The deploy calls it; the bot never does it at start. |
-| `family-budget-backup-bot-prod` | `maintenance.backup.handler` | Copies the bot's data to S3 every night. A failed or missing copy sends a letter to `alert_email`. |
+| `family-budget-backup-bot-prod` | `maintenance.backup.handler` | Copies the bot's data to S3 every night and when an admin sends `/backup`. |
+| `family-budget-alert-bot-prod` | `maintenance.alert.handler` | Tells the admin in Telegram that a nightly copy failed or that there has been none for 26 hours. CloudWatch alarms call it. |
 
 A direct call of the bot's function (by someone with rights in AWS) manages the webhook: `{"task": "webhook_info"}`, `{"task": "set_webhook", "url": "https://..."}` or `{"task": "delete_webhook"}`.
 
@@ -181,7 +184,7 @@ Findings are always redacted, because the CI logs of a public repo are public.
 GitHub push protection is also enabled for the repo. It refuses pushes that contain known token formats (for example AWS keys or Telegram bot tokens).
 
 ### 5. Backups
-Every night the bot's data (schemas `app` and `budget`) is copied to `backups/bot_daily.sql.gz` in the landing bucket, on Sundays also to `backups/bot_weekly.sql.gz`. S3 keeps the last 3 daily and 2 weekly copies as versions of these two objects. The statement tables `raw_*` are not copied: they can be loaded again from the files.
+Every night the bot's data (schemas `app` and `budget`) is copied to `backups/bot_daily.sql.gz` in the landing bucket, on Sundays also to `backups/bot_weekly.sql.gz`. `/backup` makes the same copy at once, as `backups/bot_manual.sql.gz`, and says whether it worked. S3 keeps 5 copies: the last 2 daily, 2 weekly and 1 manual, as versions of these objects. The statement tables `raw_*` are not copied: they can be loaded again from the files.
 
 To restore a copy, download it and run:
 ```bash
@@ -194,7 +197,7 @@ The script shows what is in the file, asks you to type the database name, replac
 
 ### 6. Switching the Bot to Lambda (once)
 1. Build the packages: `ingestion/build_lambda.sh`, `bot/build_lambda.sh`, `maintenance/build_lambda.sh` (the last one needs docker).
-2. Set `alert_email` for Terraform and run `terraform apply`. Open the link in the letter from AWS. The alarm about a missing backup may fire once until the first copy is made.
+2. Run `terraform apply`.
 3. Run the **Deploy Lambda** workflow again: it stores the bot's token and user IDs in AWS.
 4. Stop the bot on the server and make a dump of its database.
 5. Load the dump into Neon: `NEON_DATABASE_URL=... uv run python scripts/restore_db.py dump.sql`.

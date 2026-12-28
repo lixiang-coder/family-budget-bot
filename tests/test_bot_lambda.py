@@ -48,6 +48,7 @@ def test_the_webhook_secret_depends_on_the_token_and_fits_telegrams_rules() -> N
     ("bot.webhook", ["pandas", "openpyxl", "alembic", "sqlalchemy", "budget_core.parsers", "pyarrow"]),
     ("maintenance.backup", ["pandas", "telegram", "budget_core"]),
     ("maintenance.migrate", ["pandas", "telegram", "budget_core"]),
+    ("maintenance.alert", ["pandas", "telegram", "budget_core", "db", "psycopg_pool", "bot.webhook"]),
 ])
 def test_a_function_imports_nothing_its_package_does_not_have(module: str, forbidden: list[str]) -> None:
     code = f"import sys, {module}; print([m for m in {forbidden} if m in sys.modules])"

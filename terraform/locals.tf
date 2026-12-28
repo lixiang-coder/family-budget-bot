@@ -18,19 +18,24 @@ locals {
   iam_migrate_bot_policy  = "${var.project_name}-migrate-bot-policy-${var.environment}"
   lambda_migrate_bot_name = "${var.project_name}-migrate-bot-${var.environment}"
 
-  iam_backup_bot_name           = "${var.project_name}-backup-bot-${var.environment}"
-  iam_backup_bot_policy         = "${var.project_name}-backup-bot-policy-${var.environment}"
-  lambda_backup_bot_name        = "${var.project_name}-backup-bot-${var.environment}"
-  eventbridge_backup_bot_name   = "${var.project_name}-backup-bot-${var.environment}"
-  sns_alerts_name               = "${var.project_name}-alerts-${var.environment}"
-  alarm_backup_bot_failed_name  = "${var.project_name}-backup-bot-failed-${var.environment}"
-  alarm_backup_bot_missing_name = "${var.project_name}-backup-bot-missing-${var.environment}"
+  iam_backup_bot_name            = "${var.project_name}-backup-bot-${var.environment}"
+  iam_backup_bot_policy          = "${var.project_name}-backup-bot-policy-${var.environment}"
+  lambda_backup_bot_name         = "${var.project_name}-backup-bot-${var.environment}"
+  eventbridge_backup_bot_name    = "${var.project_name}-backup-bot-${var.environment}"
+  metric_backup_bot_written_name = "${var.project_name}-backup-bot-written-${var.environment}"
+  alarm_backup_bot_failed_name   = "${var.project_name}-backup-bot-failed-${var.environment}"
+  alarm_backup_bot_missing_name  = "${var.project_name}-backup-bot-missing-${var.environment}"
+
+  iam_alert_bot_name    = "${var.project_name}-alert-bot-${var.environment}"
+  iam_alert_bot_policy  = "${var.project_name}-alert-bot-policy-${var.environment}"
+  lambda_alert_bot_name = "${var.project_name}-alert-bot-${var.environment}"
 
   # The keys are in maintenance/backup.py.
   s3_backup_daily_prefix  = "backups/bot_daily"
   s3_backup_weekly_prefix = "backups/bot_weekly"
+  s3_backup_manual_prefix = "backups/bot_manual"
 
-  # The names are in bot/webhook.py and .github/scripts/deploy_bot.sh.
+  # The names are in bot/parameters.py and .github/scripts/deploy_bot.sh.
   ssm_bot_prefix = "/${var.project_name}/${var.environment}/bot"
   ssm_bot_parameter_arns = [
     for name in ["telegram-token", "allowed-user-ids"] :
