@@ -53,7 +53,7 @@ def main() -> None:
     text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     household = parse(text)
     try:
-        print(asyncio.run(load(Config.db_conninfo(), household, dry_run=args.dry_run)))
+        print(asyncio.run(load(Config.direct_db_conninfo(), household, dry_run=args.dry_run)))
     except psycopg.Error as e:
         # The primary message names the table and constraint; the detail (with values) is left out.
         primary, name = e.diag.message_primary or str(type(e).__name__), e.diag.constraint_name

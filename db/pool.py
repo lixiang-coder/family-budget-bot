@@ -18,16 +18,27 @@ from psycopg_pool import AsyncConnectionPool
 
 SEARCH_PATH = "budget,public"
 
-# Connection settings shared by the pool and by tests that connect on their own.
+# For scripts and tests that open one connection of their own, directly to the database.
 CONNECTION_KWARGS: dict[str, Any] = {
     "row_factory": dict_row,
     "options": f"-c search_path={SEARCH_PATH}",
 }
 
+# The pool must also work through Neon's pooler (PgBouncer in transaction mode). It refuses
+# `options`, and a setting or a prepared statement does not follow the client to its next
+# transaction, so connection() sets the search path in every transaction.
+POOL_CONNECTION_KWARGS: dict[str, Any] = {
+    "row_factory": dict_row,
+    "prepare_threshold": None,
+    "connect_timeout": 15,  # Neon needs a moment to wake up
+}
+
 _pool: AsyncConnectionPool | None = None
 
 
-async def open_pool(conninfo: str, *, min_size: int = 1, max_size: int = 4) -> AsyncConnectionPool:
+async def open_pool(
+    conninfo: str, *, min_size: int = 1, max_size: int = 4, timeout: float = 30
+) -> AsyncConnectionPool:
     """Open the pool and wait until its first connection works. Fails loudly if it can't connect."""
     global _pool
     if _pool is not None:
@@ -36,13 +47,17 @@ async def open_pool(conninfo: str, *, min_size: int = 1, max_size: int = 4) -> A
         conninfo,
         min_size=min_size,
         max_size=max_size,
-        kwargs=CONNECTION_KWARGS,
+        kwargs=POOL_CONNECTION_KWARGS,
         # A connection left broken by a database restart is replaced instead of handed out.
         check=AsyncConnectionPool.check_connection,
         open=False,
         name="budget",
     )
-    await pool.open(wait=True)
+    try:
+        await pool.open(wait=True, timeout=timeout)
+    except BaseException:
+        await pool.close()  # stops its background workers
+        raise
     _pool = pool
     return pool
 
@@ -60,4 +75,5 @@ async def connection() -> AsyncIterator[AsyncConnection]:
     if _pool is None:
         raise RuntimeError("the connection pool is not open")
     async with _pool.connection() as conn:
+        await conn.execute(f"SET LOCAL search_path TO {SEARCH_PATH}")
         yield conn

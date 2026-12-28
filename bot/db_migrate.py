@@ -1,15 +1,16 @@
 """
-Database schema management on startup.
+Database schema management: on startup when the bot polls, as a deploy step in AWS
+(maintenance/migrate.py).
 
 Replaces the old init_db(), which silently dropped and restored the schema.
-The startup flow only ever moves the schema forward:
+The flow only ever moves the schema forward:
 
 - empty database        -> create the schema with Alembic, then load the seed data
 - existing, unversioned -> production before Alembic: stamp the baseline (no DDL), then upgrade
 - versioned             -> apply any new migrations
 - partial schema        -> refuse to start; nothing is dropped automatically
 
-Restoring a backup is a manual operation (scripts/restore_db.sh).
+Restoring a backup is a manual operation (scripts/restore_db.py).
 """
 import logging
 import time
@@ -19,6 +20,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import create_engine, inspect, pool
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.exc import OperationalError
@@ -78,18 +80,22 @@ def plan_actions(state: DatabaseState) -> list[MigrationAction]:
         return [MigrationAction.UPGRADE]
     raise PartialSchemaError(
         f"Schema '{SCHEMA}' exists but is incomplete and not managed by Alembic. "
-        "Refusing to start. Inspect the database, or restore a backup with scripts/restore_db.sh."
+        "Refusing to start. Inspect the database, or restore a backup with scripts/restore_db.py."
     )
 
 
-def build_database_url() -> URL:
+def build_database_url(conninfo: str | None = None) -> URL:
+    """The SQLAlchemy form of a libpq connection string, by default of the bot's database."""
+    parts = conninfo_to_dict(conninfo or Config.direct_db_conninfo())
+    port = parts.pop("port", None)
     return URL.create(
         "postgresql+psycopg",
-        username=Config.DB_USER,
-        password=Config.DB_PASSWORD,
-        host=Config.DB_HOST,
-        port=int(Config.DB_PORT),
-        database=Config.DB_NAME,
+        username=parts.pop("user", None),
+        password=parts.pop("password", None),
+        host=parts.pop("host", None),
+        port=int(port) if port else None,
+        database=parts.pop("dbname", None),
+        query={name: str(value) for name, value in parts.items()},  # sslmode, channel_binding, ...
     )
 
 
@@ -157,27 +163,41 @@ def downgrade_to(revision: str, database_url: URL | None = None) -> None:
         engine.dispose()
 
 
+def migrate(connection: Connection, *, create: bool = True) -> bool:
+    """
+    Bring the schema up to date in the caller's transaction.
+    With create=False an empty database is left as it is. Returns whether the schema is up to date.
+    """
+    state = _inspect_state(connection)
+    if state is DatabaseState.EMPTY and not create:
+        logger.info("Database state: %s; nothing to migrate", state.value)
+        return False
+    actions = plan_actions(state)
+    logger.info("Database state: %s; actions: %s", state.value, [a.value for a in actions])
+
+    alembic_config = _alembic_config(connection)
+    for action in actions:
+        if action is MigrationAction.STAMP_BASELINE:
+            command.stamp(alembic_config, BASELINE_REVISION)
+        elif action is MigrationAction.UPGRADE:
+            command.upgrade(alembic_config, "head")
+        elif action is MigrationAction.SEED:
+            _apply_seed(connection)
+    return True
+
+
 def run_migrations(
-    database_url: URL | None = None, *, max_retries: int = 10, retry_delay: float = 2.0
-) -> None:
+    database_url: URL | None = None, *, create: bool = True, max_retries: int = 10, retry_delay: float = 2.0
+) -> bool:
     """Bring the database schema up to date. Everything runs in one transaction."""
     engine = create_engine(database_url or build_database_url(), poolclass=pool.NullPool)
     try:
         with _connect_with_retry(engine, max_retries, retry_delay) as connection:
-            state = _inspect_state(connection)
-            actions = plan_actions(state)
-            logger.info("Database state: %s; actions: %s", state.value, [a.value for a in actions])
-
-            alembic_config = _alembic_config(connection)
-            for action in actions:
-                if action is MigrationAction.STAMP_BASELINE:
-                    command.stamp(alembic_config, BASELINE_REVISION)
-                elif action is MigrationAction.UPGRADE:
-                    command.upgrade(alembic_config, "head")
-                elif action is MigrationAction.SEED:
-                    _apply_seed(connection)
+            migrated = migrate(connection, create=create)
             connection.commit()
-        logger.info("Database schema is up to date.")
+        if migrated:
+            logger.info("Database schema is up to date.")
+        return migrated
     finally:
         engine.dispose()
 
