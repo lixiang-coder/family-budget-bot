@@ -14,6 +14,7 @@ from telegram.request import HTTPXRequest
 
 from bot import webhook
 from bot.config import Config
+from bot.services.backup import BackupResult
 from db import pool
 from tests.integration.conftest import Household, connect
 from tests.integration.lambda_bot import BOT, TOKEN, FakeTelegram, deliver, request
@@ -225,6 +226,22 @@ def test_a_statement_goes_from_the_chat_to_s3(
         assert stored["Key"] == "source=leumi/FibiSave_2026_06.xls"
         assert client.get_object(Bucket=BUCKET, Key=stored["Key"])["Body"].read() == b"statement bytes"
     assert "FibiSave_2026_06.xls" in telegram.sent("editMessageText")[-1]["text"]
+
+
+def test_a_repeated_backup_command_makes_one_copy(
+    telegram: FakeTelegram, conninfo: str, seeded_url: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copies: list[int] = []
+    monkeypatch.setattr("bot.handlers.admin.make_backup", lambda: copies.append(1) or BackupResult.DONE)
+    command = _text(1, "/backup")
+    command["message"]["entities"] = [{"type": "bot_command", "offset": 0, "length": 7}]
+
+    for is_admin, update_id in ((False, 1), (True, 2), (True, 2)):
+        with connect(seeded_url) as conn:
+            conn.execute("UPDATE budget.users SET is_admin = %s WHERE id = 1001", (is_admin,))
+        webhook.handler(request(command | {"update_id": update_id}), None)
+        assert len(copies) == is_admin
+    assert len(telegram.sent()) == 2  # the refusal and the result
 
 
 def test_the_webhook_is_managed_by_a_direct_call(telegram: FakeTelegram) -> None:

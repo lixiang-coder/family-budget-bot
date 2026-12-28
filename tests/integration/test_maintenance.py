@@ -253,6 +253,7 @@ def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     with mock_aws():
         client = boto3.client("s3", region_name="eu-central-1")
         client.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": "eu-central-1"})
+        client.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
         yield client
     backup.get_client.cache_clear()
 
@@ -291,6 +292,30 @@ def test_a_copy_has_only_the_bots_data_and_can_be_restored(
     empty = create_database()  # the whole database is lost
     restore(_conninfo(empty), dump.parse(text))
     assert _bot_data(empty) == before
+
+
+def test_a_requested_copy_is_the_same_and_leaves_the_nightly_ones_alone(
+    s3: Any, neon: URL, source: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    restore(_conninfo(neon), dump.parse(_server_dump(source)))
+    _set_day(monkeypatch, SUNDAY)
+
+    assert backup.handler({"manual": True}, None) == {"ok": True}
+    assert [o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET)["Contents"]] == ["backups/bot_manual.sql.gz"]
+
+    backup.handler({"source": "aws.events", "detail-type": "Scheduled Event"}, None)
+    assert len(s3.list_object_versions(Bucket=BUCKET, Prefix=backup.MANUAL_KEY)["Versions"]) == 1
+    manual, nightly = (
+        dump.parse(gzip.decompress(s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()).decode())
+        for key in (backup.MANUAL_KEY, backup.DAILY_KEY)
+    )
+    assert (manual.row_counts, manual.ledger_total) == (nightly.row_counts, nightly.ledger_total)
+
+
+def test_a_failed_requested_copy_is_an_answer_and_not_an_error(s3: Any, neon: URL) -> None:
+    """The alarm about the nightly copy counts the function's errors."""
+    assert backup.handler({"manual": True}, None) == {"ok": False}  # the bot's data is not there
+    assert "Contents" not in s3.list_objects_v2(Bucket=BUCKET)
 
 
 def test_an_empty_ledger_does_not_push_out_a_good_copy(s3: Any, neon: URL, source: URL) -> None:

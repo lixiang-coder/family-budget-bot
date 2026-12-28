@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bot.services.backup import BackupResult
+
 
 def _callback_update(data: str) -> MagicMock:
     update = MagicMock()
@@ -53,7 +55,7 @@ def _command_update() -> MagicMock:
 
 @pytest.mark.asyncio
 async def test_backup_is_refused_for_non_admin() -> None:
-    """/backup sends the whole household, so only admins may run it."""
+    """/backup copies the whole household, so only admins may run it."""
     from bot.handlers.admin import backup_handler
     from bot.texts import get_text
 
@@ -62,10 +64,10 @@ async def test_backup_is_refused_for_non_admin() -> None:
     with patch("bot.handlers.admin.check_access", new_callable=AsyncMock, return_value=True), \
          patch("db.users.get", new_callable=AsyncMock,
                return_value={"id": 42, "name": "x", "is_admin": False}), \
-         patch("bot.handlers.admin.export_household_to_yaml", new_callable=AsyncMock) as mock_export:
+         patch("bot.handlers.admin.make_backup") as mock_backup:
         await backup_handler(update, MagicMock())
 
-    mock_export.assert_not_called()
+    mock_backup.assert_not_called()
     update.message.reply_text.assert_awaited_once_with(get_text("admin_only", "en"))
 
 
@@ -78,15 +80,17 @@ async def test_backup_is_refused_when_user_info_is_unavailable() -> None:
 
     with patch("bot.handlers.admin.check_access", new_callable=AsyncMock, return_value=True), \
          patch("db.users.get", new_callable=AsyncMock, return_value=None), \
-         patch("bot.handlers.admin.export_household_to_yaml", new_callable=AsyncMock) as mock_export:
+         patch("bot.handlers.admin.make_backup") as mock_backup:
         await backup_handler(update, MagicMock())
 
-    mock_export.assert_not_called()
+    mock_backup.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_backup_sends_the_household_to_an_admin() -> None:
+@pytest.mark.parametrize("result", list(BackupResult))
+async def test_backup_tells_an_admin_the_result_and_sends_no_file(result: BackupResult) -> None:
     from bot.handlers.admin import backup_handler
+    from bot.texts import MESSAGES
 
     update = _command_update()
     update.message.reply_document = AsyncMock()
@@ -94,9 +98,9 @@ async def test_backup_sends_the_household_to_an_admin() -> None:
     with patch("bot.handlers.admin.check_access", new_callable=AsyncMock, return_value=True), \
          patch("db.users.get", new_callable=AsyncMock,
                return_value={"id": 42, "name": "x", "is_admin": True}), \
-         patch("bot.handlers.admin.export_household_to_yaml", new_callable=AsyncMock, return_value="users: []"):
+         patch("bot.handlers.admin.make_backup", return_value=result):
         await backup_handler(update, MagicMock())
 
-    sent = update.message.reply_document.call_args.kwargs
-    assert sent["document"] == b"users: []"
-    assert sent["filename"].endswith(".yaml")
+    update.message.reply_text.assert_awaited_once_with(MESSAGES["en"][result.value])
+    update.message.reply_document.assert_not_called()
+    assert result.value in MESSAGES["ru"]

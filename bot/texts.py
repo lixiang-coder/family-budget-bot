@@ -35,8 +35,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "statement_file_gone": "I can't find the file any more. Please send it again.",
         "statement_failed": "❌ The file was not sent. Please send it again.",
         "statement_sent": "✅ {bank}: sent as {name}. The operations will be in the database in a minute or two.",
-        "backup_caption": "Household settings. Full copies of the data are made every night and kept in S3: 3 daily and 2 weekly.",
-        "backup_failed": "❌ The export failed. Please try again later."
+        "backup_done": "✅ A copy of the data is in S3.",
+        "backup_failed": "❌ The copy was not made. Please try again later.",
+        "backup_unknown": "⏳ The copy takes longer than usual. It may still be made: check S3 in a few minutes.",
+        "backup_not_available": "This bot runs outside AWS, so /backup is not available here.",
+        "backup_alert_failed": "⚠️ The nightly copy of the bot's data failed. AWS tries twice more in the next minutes. The reason is in the log of the backup function.",
+        "backup_alert_missing": "⚠️ There has been no nightly copy of the bot's data for more than a day. Check the backup function in AWS."
     },
     "ru": {
         "access_denied": "Извините, этот бот приватный и работает только для моей семьи.",
@@ -74,8 +78,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "statement_file_gone": "Не могу найти этот файл. Отправьте его ещё раз.",
         "statement_failed": "❌ Файл не отправлен. Пришлите его ещё раз.",
         "statement_sent": "✅ {bank}: отправлено как {name}. Операции появятся в базе через минуту-две.",
-        "backup_caption": "Настройки семьи. Полные копии данных делаются каждую ночь и хранятся в S3: 3 ежедневные и 2 еженедельные.",
-        "backup_failed": "❌ Не удалось сделать выгрузку. Попробуйте позже."
+        "backup_done": "✅ Копия данных сохранена в S3.",
+        "backup_failed": "❌ Не удалось сделать копию. Попробуйте позже.",
+        "backup_unknown": "⏳ Копия делается дольше обычного. Возможно, она ещё появится: проверьте S3 через несколько минут.",
+        "backup_not_available": "Этот бот запущен не в AWS, поэтому /backup здесь не работает.",
+        "backup_alert_failed": "⚠️ Ночная копия данных бота не удалась. AWS попробует ещё два раза в ближайшие минуты. Причина записана в журнале функции резервной копии.",
+        "backup_alert_missing": "⚠️ Ночной копии данных бота нет уже больше суток. Проверьте функцию резервной копии в AWS."
     }
 }
 

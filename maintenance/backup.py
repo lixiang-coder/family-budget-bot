@@ -1,8 +1,11 @@
-"""Lambda entry point: the nightly copy of the bot's data in S3.
+"""Lambda entry point: a copy of the bot's data in S3, every night and on request.
 
-Two objects are written over and over, the bucket's versioning and lifecycle rules (terraform/) keep the
-older copies: 3 daily and 2 weekly. scripts/restore_db.py loads a copy back. Any error is raised, so Lambda
-counts the run as failed and an alarm sends an email.
+The same objects are written over and over, the bucket's versioning and lifecycle rules (terraform/) keep
+2 daily and 2 weekly copies. scripts/restore_db.py loads a copy back. An error of the nightly copy is
+raised, so Lambda counts the run as failed and the admin gets a message (maintenance/alert.py).
+
+The bot's /backup calls it with {"manual": true}. That copy has an object of its own, so it never pushes
+out a nightly one, and its failure is an answer: the bot passes it on.
 """
 import gzip
 import logging
@@ -25,6 +28,7 @@ logger.setLevel(logging.INFO)
 
 DAILY_KEY = "backups/bot_daily.sql.gz"
 WEEKLY_KEY = "backups/bot_weekly.sql.gz"
+MANUAL_KEY = "backups/bot_manual.sql.gz"
 WEEKLY_DAY = 6  # Sunday
 CONNECT_TIMEOUT_SECONDS = 30  # Neon needs a moment to wake up
 
@@ -39,17 +43,30 @@ def get_client() -> Any:
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    if event.get("manual"):
+        try:
+            _copy_to([MANUAL_KEY])
+        except Exception:
+            logger.exception("The requested copy failed")
+            return {"ok": False}
+        return {"ok": True}
+    keys = [DAILY_KEY]
+    if datetime.now(timezone.utc).weekday() == WEEKLY_DAY:
+        keys.append(WEEKLY_KEY)
+    return {"keys": keys, "rows": _copy_to(keys)}
+
+
+def _copy_to(keys: list[str]) -> int:
+    """Returns the number of rows in the copy."""
     text = create_dump(Config.direct_db_conninfo())
     # A broken or empty copy must not push out a good one.
     rows = dump.parse(text).row_counts
     body = gzip.compress(text.encode())
-    keys = [DAILY_KEY]
-    if datetime.now(timezone.utc).weekday() == WEEKLY_DAY:
-        keys.append(WEEKLY_KEY)
     for key in keys:
         get_client().put_object(Bucket=Config.LANDING_BUCKET, Key=key, Body=body)
+        # terraform/ counts the lines about the daily copy: without a new one an alarm goes off.
         logger.info("Wrote %s: %d rows, %d bytes", key, sum(rows.values()), len(body))
-    return {"keys": keys, "rows": sum(rows.values())}
+    return sum(rows.values())
 
 
 def create_dump(conninfo: str) -> str:

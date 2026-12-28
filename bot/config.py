@@ -32,6 +32,9 @@ class Config:
     # Statements sent to the bot go to this bucket.
     LANDING_BUCKET: str | None = os.getenv("AWS_S3_LANDING_BUCKET_NAME")
 
+    # The function that copies the bot's data to S3, for /backup. terraform/ sets it, elsewhere there is none.
+    BACKUP_FUNCTION: str | None = os.getenv("BACKUP_FUNCTION_NAME")
+
     # Timezone Configuration
     BOT_TIMEZONE: str = os.getenv("BOT_TIMEZONE", "UTC")
 

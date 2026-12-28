@@ -1,10 +1,10 @@
+import asyncio
 import logging
-from datetime import datetime
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
-from bot.services.backup import export_household_to_yaml
-from db import pool, transactions, users
+from bot.services.backup import make_backup
+from db import pool, transactions, updates, users
 from bot.texts import get_text
 from telegram import InlineKeyboardMarkup, InlineKeyboardButton
 
@@ -12,31 +12,24 @@ logger = logging.getLogger(__name__)
 
 async def backup_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Handles the /backup command: sends the household export (YAML).
-    Full copies of the data are made every night by maintenance/backup.py.
+    Handles the /backup command: the same copy to S3 as the nightly one, now.
     """
     if not await check_access(update):
         return
 
     lang = update.effective_user.language_code
-    # The file has the whole household, so restrict it to admins (fail closed).
     async with pool.connection() as conn:
+        # Admins only (fail closed).
         user_info = await users.get(conn, update.effective_user.id)
-    if not user_info or not user_info.get("is_admin"):
-        await update.message.reply_text(get_text("admin_only", lang))
-        return
+        if not user_info or not user_info.get("is_admin"):
+            await update.message.reply_text(get_text("admin_only", lang))
+            return
+        if not await updates.claim(conn, update.update_id):
+            logger.info("Ignored a repeated update")
+            return
 
-    try:
-        household = await export_household_to_yaml()
-    except Exception:
-        logger.exception("Error exporting the household")
-        await update.message.reply_text(get_text("backup_failed", lang))
-        return
-    await update.message.reply_document(
-        document=household.encode(),
-        filename=f"household_backup_{datetime.now():%Y%m%d_%H%M%S}.yaml",
-        caption=get_text("backup_caption", lang),
-    )
+    result = await asyncio.to_thread(make_backup)
+    await update.message.reply_text(get_text(result.value, lang))
 
 async def uncategorized_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
