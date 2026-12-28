@@ -4,18 +4,16 @@ on:
   push:
     branches:
       - main
-  # Pull requests run only the test job; build and deploy are skipped (see `if:` below).
   pull_request:
     branches:
       - main
       - develop
 
-# Least privilege by default; the build job adds `packages: write` for itself.
+# Least privilege: the tests only read the repository.
 permissions:
   contents: read
 
-# A new commit on a PR cancels that PR's outdated run. Runs on main are never
-# cancelled, so a deploy can't be interrupted halfway through.
+# A new commit on a PR cancels that PR's outdated run. Runs on main are never cancelled.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -95,115 +93,3 @@ jobs:
           TELEGRAM_TOKEN: "test_token"
           TEST_DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
         run: uv run pytest
-
-  # On pushes to main, decide whether anything deployable changed. Docs-only
-  # pushes (docs/ and Markdown files) still run the tests, which branch
-  # protection requires, but skip build and deploy. Don't use `[skip ci]`:
-  # it skips the required check too and blocks the PR from merging.
-  changes:
-    name: Detect Deployable Changes
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    outputs:
-      deploy: ${{ steps.diff.outputs.deploy }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Compare the pushed range
-        id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: .github/scripts/needs_deploy.sh "$BEFORE" "$AFTER" >> "$GITHUB_OUTPUT"
-
-  build-and-push:
-    name: Build and Push Docker Image
-    needs: [test, changes]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.deploy == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Log in to the Container registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          push: true
-          tags: ghcr.io/shdrn2402/my_family_budget/budget_bot:latest
-
-  deploy:
-    name: Deploy to VPS
-    needs: build-and-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Copy docker-compose via SCP
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: "compose.yaml"
-          target: "~/my_family_budget"
-
-      - name: Execute remote ssh commands
-        uses: appleboy/ssh-action@v1.0.3
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          ALLOWED_USER_IDS: ${{ secrets.ALLOWED_USER_IDS }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          DB_USER: ${{ secrets.DB_USER }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          PGADMIN_DEFAULT_EMAIL: ${{ secrets.PGADMIN_DEFAULT_EMAIL }}
-          PGADMIN_DEFAULT_PASSWORD: ${{ secrets.PGADMIN_DEFAULT_PASSWORD }}
-          BOT_TIMEZONE: ${{ secrets.BOT_TIMEZONE }}
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: TELEGRAM_TOKEN,ALLOWED_USER_IDS,DB_NAME,DB_USER,DB_PASSWORD,PGADMIN_DEFAULT_EMAIL,PGADMIN_DEFAULT_PASSWORD,BOT_TIMEZONE
-          script: |
-            cd ~/my_family_budget
-            
-            # Generate .env from secrets
-            cat <<EOF > .env
-            TELEGRAM_TOKEN=$TELEGRAM_TOKEN
-            ALLOWED_USER_IDS=$ALLOWED_USER_IDS
-            DB_NAME=$DB_NAME
-            DB_USER=$DB_USER
-            DB_PASSWORD=$DB_PASSWORD
-            PGADMIN_DEFAULT_EMAIL=$PGADMIN_DEFAULT_EMAIL
-            PGADMIN_DEFAULT_PASSWORD=$PGADMIN_DEFAULT_PASSWORD
-            BOT_TIMEZONE=$BOT_TIMEZONE
-            EOF
-            
-            mkdir -p backups
-            
-            # Dump database before pulling new changes
-            docker compose exec -T pgdatabase pg_dump -U $DB_USER -F c $DB_NAME > backups/backup_before_deploy_$(date +%Y%m%d_%H%M%S).dump || echo "Backup skipped"
-            
-            # Pull new bot image
-            docker compose pull budget_bot
-            
-            # Restart containers in detached mode
-            docker compose up -d --remove-orphans
-            
-            # Prune unused images to save disk space
-            docker image prune -f
