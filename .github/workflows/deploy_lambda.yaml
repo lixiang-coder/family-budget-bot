@@ -2,7 +2,7 @@ name: Deploy Lambda
 
 # Builds the packages of the Lambda functions and puts them into AWS: the statement
 # functions in one job, the bot with its migrations and backups in the other.
-# deploy.yaml is the pipeline of the bot on the server.
+# deploy.yaml only runs the tests.
 #
 # Runs from develop until the bot moves to the new code. Then change the branch to
 # main here and in the role's trust policy (terraform/main.tf).
