@@ -1,13 +1,40 @@
 import logging
+import re
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from psycopg import AsyncConnection
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
 from bot.services.expense import resolve_amount_sign
 from db import categories, merchant_rules, pool, transactions
 
 from bot.texts import get_text
+from budget_core.categorize import clean_name
 
 logger = logging.getLogger(__name__)
+
+BIT_TEXT = re.compile(r"BIT\b", re.IGNORECASE)  # "BIT" may follow a Hebrew prefix without a space
+
+async def _change_shop_rule(conn: AsyncConnection, tx: dict, category_id: int) -> bool:
+    """
+    Future statements from this shop get the category, and so do the user's rows without one.
+    Returns False if the shop's rules by amount come first.
+    """
+    description = tx['description'] or ''
+    # A Bit transfer has the same text for everyone, so it's learned with its comment.
+    if tx['source_type'] == 'import_xls' and not BIT_TEXT.search(description):
+        names = await merchant_rules.get_names(conn)
+        if shop := clean_name(description, names):
+            same_shop = [
+                row['id'] for row in await transactions.list_uncategorized(conn, tx['user_id'])
+                if clean_name(row['description'], names) == shop
+            ]
+            await transactions.fill_category(conn, same_shop, category_id)
+            return await merchant_rules.set_shop_category(conn, shop, category_id)
+
+    if alias_name := f"{description} {tx['comment'] or ''}".strip():
+        await merchant_rules.learn(conn, alias_name, category_id, tx['user_id'])
+    return True
+
 
 async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles all inline keyboard callback queries."""
@@ -186,24 +213,39 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             keyboard.append([InlineKeyboardButton("⬅️ " + get_text("cancel", user_lang), callback_data=f"edit_tx:{tx_id}:{tx_ids_str}:{page}")])
             await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(keyboard))
             
+        # Category picked: ask whether it is for this transaction or for the whole merchant
         elif data.startswith("save_cat:"):
             _, tx_id, cat_id, tx_ids_str, page = data.split(":")
+            target = f"{tx_id}:{cat_id}:{tx_ids_str}:{page}"
+            keyboard = [
+                [InlineKeyboardButton(get_text("category_scope_one", user_lang), callback_data=f"cat_one:{target}")],
+                [InlineKeyboardButton(get_text("category_scope_shop", user_lang), callback_data=f"cat_shop:{target}")],
+                [InlineKeyboardButton("⬅️ " + get_text("cancel", user_lang), callback_data=f"set_cat:{tx_id}:{tx_ids_str}:{page}")]
+            ]
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(keyboard))
+
+        elif data.startswith(("cat_one:", "cat_shop:")):
+            scope, tx_id, cat_id, tx_ids_str, page = data.split(":")
             lang = user_lang or "ru"
             cat_id_int = int(cat_id)
+            whole_shop = scope == "cat_shop"
+            rule_applies = True
 
-            # Known issue #37: this also rewrites the merchant rule for future imports.
             async with pool.connection() as conn:
                 tx = await transactions.get(conn, int(tx_id))
                 if tx:
                     parent_id = await categories.get_parent_id(conn, cat_id_int)
                     new_amount = resolve_amount_sign(tx['amount'], parent_id)
-                    await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
+                    if whole_shop:
+                        await transactions.set_category(conn, tx['id'], cat_id_int, new_amount)
+                        rule_applies = await _change_shop_rule(conn, tx, cat_id_int)
+                    else:
+                        await transactions.set_manual_category(conn, tx['id'], cat_id_int, new_amount)
 
-                    alias_name = f"{tx['description'] or ''} {tx['comment'] or ''}".strip()
-                    if alias_name:
-                        await merchant_rules.learn(conn, alias_name, cat_id_int, tx['user_id'])
-
-            confirm_text = get_text("category_saved", lang)
+            if not whole_shop:
+                confirm_text = get_text("category_saved_one", lang)
+            else:
+                confirm_text = get_text("category_saved_shop" if rule_applies else "category_saved_shop_by_amount", lang)
             await context.bot.send_message(chat_id=update.effective_chat.id, text=confirm_text)
             
             # Go back to transaction actions

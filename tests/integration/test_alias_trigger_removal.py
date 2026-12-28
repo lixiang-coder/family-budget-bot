@@ -57,7 +57,7 @@ def _set_category(url: URL, transaction_id: int, *, bot_search_path: bool) -> No
 
 
 async def _inline_menu_category_change(url: URL, transaction_id: int) -> None:
-    """What the inline menu's save_cat branch does: update the row, then sync the alias."""
+    """What the inline menu does for the whole shop: update the row, then sync the alias."""
     _set_category(url, transaction_id, bot_search_path=True)
     async with await psycopg.AsyncConnection.connect(
         host=url.host, port=url.port, user=url.username, password=url.password,
