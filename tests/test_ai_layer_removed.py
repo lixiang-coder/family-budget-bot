@@ -4,6 +4,7 @@ Text the fast parser can't read gets a format hint; voice messages get a "send t
 """
 import importlib
 from pathlib import Path
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -84,6 +85,7 @@ async def test_unparseable_text_gets_a_format_hint_and_nothing_is_saved() -> Non
 
     update = _update()
     update.message.text = "lonely, coffee nosuchaccount 5"
+    update.message.date = datetime.now(timezone.utc)
     errors = [
         {"original": "lonely", "error": "not_enough_words"},
         {"original": "coffee nosuchaccount 5", "error": "unknown_account", "account_alias": "nosuchaccount"},

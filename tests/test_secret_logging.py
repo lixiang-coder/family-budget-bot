@@ -3,7 +3,7 @@ import logging
 
 def test_httpx_request_logging_is_silenced() -> None:
     """httpx logs full request URLs at INFO; Telegram puts the bot token in the URL."""
-    import bot.main  # noqa: F401  (importing configures logging)
+    import bot.application  # noqa: F401  (importing configures logging, for polling and for the webhook)
 
     # Check the level set on the logger itself: the effective level would depend on
     # the root logger, which pytest configures differently from production.
