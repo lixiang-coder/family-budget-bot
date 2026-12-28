@@ -26,12 +26,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "category_saved_shop": "✅ Category changed. New purchases from this shop will get it too.",
         "category_saved_shop_by_amount": "✅ Category changed. This shop also has rules by amount, and they come first for new purchases.",
         "import_invalid_extension": "Please send an Excel or CSV file (.xls, .xlsx, .csv)",
-        "import_status_received": "⏳ Received {count} file(s). Preparing to process...",
-        "import_status_processing": "⏳ Processing {count} file(s)...",
-        "import_report_success": "✅ <b>Import complete!</b>\n\n📥 Total found: {total_count}\n✨ New records: {inserted_count}\n⏭ Duplicates skipped: {duplicates}",
-        "import_report_errors": "\n\n⚠️ <b>Errors during file processing:</b>",
-        "import_no_transactions": "❌ Could not recognize data in the statement files.",
-        "import_bit_no_card": "Bit export needs your own card account. Link it with /start, then send the file again."
+        "statement_off": "Statement upload is not set up: the S3 bucket is not configured.",
+        "statement_ask_bank": "Which bank is this statement from?",
+        "statement_ask_month": "{bank}: which month is it? The file replaces the one already stored for that month.",
+        "statement_ask_year": "{bank}: which year is it? The file replaces everything stored for that year, so it must cover the whole year.",
+        "statement_ask_card": "Which card is it?",
+        "statement_no_cards": "No card numbers are set up. Put the card number at the start of the file name, e.g. 1111_12_2026.xlsx, and send it again.",
+        "statement_file_gone": "I can't find the file any more. Please send it again.",
+        "statement_failed": "❌ The file was not sent. Please send it again.",
+        "statement_sent": "✅ {bank}: sent as {name}. The operations will be in the database in a minute or two.",
+        "backup_caption": "Household settings. Full copies of the data are made every night and kept in S3: 3 daily and 2 weekly.",
+        "backup_failed": "❌ The export failed. Please try again later."
     },
     "ru": {
         "access_denied": "Извините, этот бот приватный и работает только для моей семьи.",
@@ -60,12 +65,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "category_saved_shop": "✅ Категория изменена. Новые покупки в этом магазине тоже её получат.",
         "category_saved_shop_by_amount": "✅ Категория изменена. Но у этого магазина есть правила по сумме, для новых покупок они главнее.",
         "import_invalid_extension": "Пожалуйста, пришлите файл в формате Excel или CSV (.xls, .xlsx, .csv)",
-        "import_status_received": "⏳ Получено файлов: {count}. Подготовка к обработке...",
-        "import_status_processing": "⏳ Обрабатываю {count} файл(ов)...",
-        "import_report_success": "✅ <b>Импорт завершен!</b>\n\n📥 Всего найдено: {total_count}\n✨ Добавлено новых: {inserted_count}\n⏭ Пропущено дубликатов: {duplicates}",
-        "import_report_errors": "\n\n⚠️ <b>Ошибки при обработке файлов:</b>",
-        "import_no_transactions": "❌ Не удалось распознать данные в файлах выписок.",
-        "import_bit_no_card": "Для выписки Bit нужен ваш собственный счёт карты. Привяжите его через /start и отправьте файл снова."
+        "statement_off": "Загрузка выписок не настроена: не указан бакет S3.",
+        "statement_ask_bank": "Из какого банка эта выписка?",
+        "statement_ask_month": "{bank}: за какой месяц? Файл заменит уже загруженный за этот месяц.",
+        "statement_ask_year": "{bank}: за какой год? Файл заменит всё, что загружено за этот год, поэтому в нём должен быть весь год.",
+        "statement_ask_card": "Какая это карта?",
+        "statement_no_cards": "Номера карт не настроены. Поставьте номер карты в начало имени файла, например 1111_12_2026.xlsx, и отправьте снова.",
+        "statement_file_gone": "Не могу найти этот файл. Отправьте его ещё раз.",
+        "statement_failed": "❌ Файл не отправлен. Пришлите его ещё раз.",
+        "statement_sent": "✅ {bank}: отправлено как {name}. Операции появятся в базе через минуту-две.",
+        "backup_caption": "Настройки семьи. Полные копии данных делаются каждую ночь и хранятся в S3: 3 ежедневные и 2 еженедельные.",
+        "backup_failed": "❌ Не удалось сделать выгрузку. Попробуйте позже."
     }
 }
 

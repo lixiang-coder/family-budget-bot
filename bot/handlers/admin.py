@@ -1,9 +1,9 @@
 import logging
-import os
+from datetime import datetime
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers.common import check_access
-from bot.services.backup import create_database_dump, export_household_to_yaml
+from bot.services.backup import export_household_to_yaml
 from db import pool, transactions, users
 from bot.texts import get_text
 from telegram import InlineKeyboardMarkup, InlineKeyboardButton
@@ -12,45 +12,31 @@ logger = logging.getLogger(__name__)
 
 async def backup_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Handles the /backup command.
-    Generates a database dump and a household export (YAML), then sends them to the user.
+    Handles the /backup command: sends the household export (YAML).
+    Full copies of the data are made every night by maintenance/backup.py.
     """
     if not await check_access(update):
         return
 
-    # The dump contains the whole database, so restrict it to admins (fail closed).
+    lang = update.effective_user.language_code
+    # The file has the whole household, so restrict it to admins (fail closed).
     async with pool.connection() as conn:
         user_info = await users.get(conn, update.effective_user.id)
     if not user_info or not user_info.get("is_admin"):
-        await update.message.reply_text(get_text("admin_only", update.effective_user.language_code))
+        await update.message.reply_text(get_text("admin_only", lang))
         return
 
-    # Inform the user that the backup is starting
-    message = await update.message.reply_text("⏳ Generating backup... Please wait.")
-    
     try:
-        # Generate files
-        sql_dump_path = await create_database_dump()
-        yaml_dump_path = await export_household_to_yaml()
-        
-        if not sql_dump_path or not yaml_dump_path:
-            await message.edit_text("❌ Failed to generate one or more backup files. Check bot logs.")
-            return
-            
-        # Send documents
-        with open(sql_dump_path, 'rb') as sql_file:
-            await update.message.reply_document(document=sql_file, filename=os.path.basename(sql_dump_path))
-            
-        with open(yaml_dump_path, 'rb') as yaml_file:
-            await update.message.reply_document(document=yaml_file, filename=os.path.basename(yaml_dump_path))
-            
-        await message.edit_text("✅ Backup completed successfully!")
-        
-        # Cleanup is disabled so files remain in the local backups directory
-            
-    except Exception as e:
-        logger.error(f"Error in backup handler: {e}")
-        await message.edit_text(f"❌ An error occurred during backup: {e}")
+        household = await export_household_to_yaml()
+    except Exception:
+        logger.exception("Error exporting the household")
+        await update.message.reply_text(get_text("backup_failed", lang))
+        return
+    await update.message.reply_document(
+        document=household.encode(),
+        filename=f"household_backup_{datetime.now():%Y%m%d_%H%M%S}.yaml",
+        caption=get_text("backup_caption", lang),
+    )
 
 async def uncategorized_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
