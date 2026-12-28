@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -51,5 +51,6 @@ def mock_db_connection():
     Replace the connection pool with an empty fake database, so unit tests never reach a
     real one. Integration tests pass their own connection to the repositories.
     """
-    with patch("db.pool.connection", new=fake_pool_connection):
+    with patch("db.pool.connection", new=fake_pool_connection), \
+         patch("db.updates.claim", new=AsyncMock(return_value=True)):  # every update is a new one
         yield

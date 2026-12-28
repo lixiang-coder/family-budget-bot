@@ -1,5 +1,6 @@
 # pyrefly: ignore [missing-import]
 import pytest
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch, MagicMock
 from bot.handlers.expense import expense_message_handler
 # pyrefly: ignore [missing-import]
@@ -13,6 +14,7 @@ async def test_expense_handler_sends_inline_keyboard():
     update = MagicMock()
     update.message = AsyncMock()
     update.message.text = "хлеб нал 50, такси карта 300"
+    update.message.date = datetime.now(timezone.utc)
     update.effective_user.id = 123
     update.effective_user.language_code = "ru"
     

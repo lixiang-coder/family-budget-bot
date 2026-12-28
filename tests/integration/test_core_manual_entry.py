@@ -5,7 +5,7 @@ removed in #20) against a real database: bot/services/expense.py. Part of issue 
 Tests named test_current_behaviour_... record known problems on purpose. A fix should
 update them deliberately.
 """
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import psycopg
@@ -46,7 +46,16 @@ async def test_item_account_amount_with_aliases(db: psycopg.AsyncConnection, hou
     assert item["account_id"] == household.cash_account
     assert item["category_id"] == CATEGORY_RESTAURANTS
     assert item["comment"] is None
-    assert item["date"] is None
+    assert item["date"] == get_local_date().isoformat()
+
+
+async def test_the_date_counts_from_the_day_the_message_was_sent(
+    db: psycopg.AsyncConnection, household: Household
+) -> None:
+    """A message may be processed days later, after the bot was off (#111)."""
+    text = "testcoffee testcash 1, testcoffee testcash 2 yesterday, testcoffee testcash 3 позавчера"
+    items = await process_expense_text(text, household.user_id, db, date(2026, 3, 1))
+    assert [item["date"] for item in items] == ["2026-03-01", "2026-02-28", "2026-02-27"]
 
 
 async def test_generic_card_word_resolves_to_the_users_own_card(

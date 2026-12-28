@@ -1,10 +1,10 @@
 import logging
 from telegram import Update
 from telegram.ext import ContextTypes
-from bot.services.expense import process_expense_text, save_expense_item
+from bot.services.expense import get_local_date, process_expense_text, save_expense_item
 
 from bot.handlers.common import check_access
-from db import pool, transactions
+from db import pool, transactions, updates
 from bot.texts import get_text
 
 logger = logging.getLogger(__name__)
@@ -59,8 +59,15 @@ async def expense_message_handler(update: Update, context: ContextTypes.DEFAULT_
                 return
 
     # --- EXPENSE PROCESSING ---
+    # The message may arrive long after it was sent, so its own time gives the date.
+    sent_on = get_local_date(update.message.date)
     async with pool.connection() as conn:
-        parsed_items = await process_expense_text(text, user_id, conn)
+        # In the same transaction as the entries: a repeated update saves nothing, a failed one can come again.
+        if not await updates.claim(conn, update.update_id):
+            logger.info("Ignored a repeated update")
+            return
+
+        parsed_items = await process_expense_text(text, user_id, conn, sent_on)
 
         if not parsed_items:
             return
