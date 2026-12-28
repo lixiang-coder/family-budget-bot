@@ -72,7 +72,7 @@ def test_empty_database_gets_schema_and_seed(create_database: Callable[[], URL])
     assert _alembic_version(url) == head_revision()
     with connect(url) as conn:
         categories = conn.execute("SELECT count(*) FROM budget.categories").fetchone()[0]
-        assert categories == 44
+        assert categories == 47
 
 
 def test_bit_import_source_type_is_accepted(create_database: Callable[[], URL]) -> None:
@@ -243,3 +243,39 @@ def test_household_columns_and_rule_fields_are_added_and_reversed(create_databas
         for schema in ("budget", "app"):
             assert schema_snapshot(downgraded, schema) == schema_snapshot(before, schema), schema
         assert downgraded.execute("SELECT pattern FROM app.merchant_rules").fetchall() == [("CAFE",)]
+
+
+def test_new_subcategories_reach_an_existing_database_and_reverse(create_database: Callable[[], URL]) -> None:
+    """0006 gives an existing database the same category tree as the seed gives a new one."""
+    from bot.db_migrate import SEED_SQL, downgrade_to
+
+    tree = "SELECT id, name, parent_id FROM budget.categories ORDER BY id"
+    fresh_url = create_database()
+    run_migrations(fresh_url, max_retries=1)
+
+    url = create_database()
+    upgrade_to("0005", url)
+    with connect(url) as conn:
+        conn.execute(SEED_SQL.read_text(encoding="utf-8"))
+        conn.execute("DELETE FROM budget.categories WHERE id > 44")  # the tree before 0006
+        conn.execute("SELECT setval('budget.categories_id_seq', 44)")
+        conn.execute("INSERT INTO app.merchant_rules (pattern, category_id) VALUES ('PHARMACY', 32)")
+        conn.execute("INSERT INTO budget.transactions (amount, date, category_id) VALUES (-10, now(), 32)")
+        conn.commit()
+
+    upgrade_to("0006", url)
+    with connect(url) as conn, connect(fresh_url) as fresh:
+        assert conn.execute(tree).fetchall() == fresh.execute(tree).fetchall()
+        assert conn.execute("SELECT nextval('budget.categories_id_seq')").fetchone() == (48,)
+        # Existing rows and rules keep their category.
+        assert conn.execute("SELECT category_id FROM app.merchant_rules").fetchall() == [(32,)]
+        assert conn.execute("SELECT category_id FROM budget.transactions").fetchall() == [(32,)]
+        conn.execute("UPDATE app.merchant_rules SET category_id = 46")
+        conn.execute("UPDATE budget.transactions SET category_id = 46")
+        conn.commit()
+
+    downgrade_to("0005", url)
+    with connect(url) as conn:
+        assert conn.execute("SELECT max(id) FROM budget.categories").fetchone() == (44,)
+        assert conn.execute("SELECT category_id FROM app.merchant_rules").fetchall() == [(32,)]
+        assert conn.execute("SELECT category_id FROM budget.transactions").fetchall() == [(32,)]
