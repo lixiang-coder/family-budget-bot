@@ -36,6 +36,27 @@ async def find_category(conn: AsyncConnection, name: str) -> int | None:
     return row["category_id"] if row else None
 
 
+async def set_shop_category(conn: AsyncConnection, clean_name: str, category_id: int) -> bool:
+    """
+    Give a shop's cleaned statement name this category: change its rule, or add an exact one.
+    Returns False if the shop has rules by amount: they are tried first, so this one may not apply.
+    """
+    await conn.execute(
+        """
+        INSERT INTO app.merchant_rules (pattern, category_id, match_type)
+        VALUES (%s, %s, 'exact')
+        ON CONFLICT (pattern, min_abs_amount, max_abs_amount)
+        DO UPDATE SET category_id = EXCLUDED.category_id, updated_at = now();
+        """,
+        (clean_name, category_id),
+    )
+    cur = await conn.execute(
+        "SELECT 1 FROM app.merchant_rules WHERE match_type = 'contains' AND position(pattern IN %s) > 0 LIMIT 1;",
+        (clean_name,),
+    )
+    return await cur.fetchone() is None
+
+
 async def learn(conn: AsyncConnection, alias_name: str, category_id: int, user_id: int) -> int:
     """
     Remember alias_name -> category_id (overwriting an existing rule, #37), then give that

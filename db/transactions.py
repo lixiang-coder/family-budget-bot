@@ -42,18 +42,21 @@ async def list_by_ids(conn: AsyncConnection, ids: list[int]) -> list[dict]:
 
 
 async def get(conn: AsyncConnection, tx_id: int) -> dict | None:
-    """One row (id, user_id, amount, description, comment, category_id), or None."""
+    """One row (id, user_id, amount, description, comment, category_id, source_type), or None."""
     cur = await conn.execute(
-        "SELECT id, user_id, amount, description, comment, category_id FROM transactions WHERE id = %s;",
+        "SELECT id, user_id, amount, description, comment, category_id, source_type FROM transactions WHERE id = %s;",
         (tx_id,),
     )
     return await cur.fetchone()
 
 
-async def list_uncategorized(conn: AsyncConnection) -> list[dict]:
-    """Every row without a category, newest first (id, description, amount, date)."""
+async def list_uncategorized(conn: AsyncConnection, user_id: int | None = None) -> list[dict]:
+    """Rows without any category, of one user or of everyone, newest first (id, description, amount, date)."""
     cur = await conn.execute(
-        "SELECT id, description, amount, date FROM transactions WHERE category_id IS NULL ORDER BY date DESC;"
+        "SELECT id, description, amount, date FROM transactions "
+        "WHERE category_id IS NULL AND manual_category_id IS NULL "
+        "AND (%s::bigint IS NULL OR user_id = %s) ORDER BY date DESC;",
+        (user_id, user_id),
     )
     return await cur.fetchall()
 
@@ -106,9 +109,24 @@ async def set_amount(conn: AsyncConnection, tx_id: int, amount: Amount) -> None:
 
 
 async def set_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> None:
-    """Change the category, with the amount re-signed for it by the caller."""
+    """Change the automatic category (and drop a manual one), with the amount re-signed for it by the caller."""
     await conn.execute(
-        "UPDATE transactions SET category_id = %s, amount = %s WHERE id = %s;", (category_id, amount, tx_id)
+        "UPDATE transactions SET category_id = %s, manual_category_id = NULL, amount = %s WHERE id = %s;",
+        (category_id, amount, tx_id),
+    )
+
+
+async def fill_category(conn: AsyncConnection, ids: list[int], category_id: int) -> None:
+    """Give the automatic category to those of the given rows that have none."""
+    await conn.execute(
+        "UPDATE transactions SET category_id = %s WHERE id = ANY(%s) AND category_id IS NULL;", (category_id, ids)
+    )
+
+
+async def set_manual_category(conn: AsyncConnection, tx_id: int, category_id: int, amount: Amount) -> None:
+    """Set the category of this row only. It wins over the automatic one, which stays as it is."""
+    await conn.execute(
+        "UPDATE transactions SET manual_category_id = %s, amount = %s WHERE id = %s;", (category_id, amount, tx_id)
     )
 
 
