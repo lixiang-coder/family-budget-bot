@@ -1,7 +1,8 @@
 name: Deploy Lambda
 
-# Builds the package of both ingestion functions and puts it into AWS.
-# The bot has its own pipeline in deploy.yaml.
+# Builds the packages of the Lambda functions and puts them into AWS: the statement
+# functions in one job, the bot with its migrations and backups in the other.
+# deploy.yaml is the pipeline of the bot on the server.
 #
 # Runs from develop until the bot moves to the new code. Then change the branch to
 # main here and in the role's trust policy (terraform/main.tf).
@@ -12,7 +13,14 @@ on:
     paths:
       - "ingestion/**"
       - "budget_core/**"
+      - "bot/**"
+      - "db/**"
+      - "storage/**"
+      - "maintenance/**"
+      - "migrations/**"
+      - "alembic.ini"
       - "uv.lock"
+      - ".github/scripts/deploy_bot.sh"
       - ".github/workflows/deploy_lambda.yaml"
 
 permissions:
@@ -82,3 +90,52 @@ jobs:
               --s3-bucket "$BUCKET" --s3-key "$PACKAGE_KEY" --s3-object-version "$version" \
               --query FunctionName --output text
           done
+
+  deploy-bot:
+    name: Build and Deploy Bot
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ROLE_ARN: ${{ secrets.AWS_LAMBDA_DEPLOY_ROLE_ARN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # The tests with a database run in deploy.yaml.
+      - name: Test the package code
+        run: |
+          uv sync --frozen
+          uv run pytest tests --ignore=tests/integration
+
+      - name: Build the packages
+        run: |
+          bot/build_lambda.sh
+          maintenance/build_lambda.sh
+
+      - name: Sign in to AWS
+        if: env.ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: eu-central-1
+          mask-aws-account-id: true
+
+      # Same names as in terraform/locals.tf: <project_name>-<name>-<environment>.
+      - name: Store the settings, migrate the database and update the functions
+        if: env.ROLE_ARN != ''
+        env:
+          BUCKET: family-budget-landing-zone-prod
+          BOT_FUNCTION: family-budget-bot-prod
+          MIGRATE_FUNCTION: family-budget-migrate-bot-prod
+          BACKUP_FUNCTION: family-budget-backup-bot-prod
+          PARAMETERS_PREFIX: /family-budget/prod/bot
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          ALLOWED_USER_IDS: ${{ secrets.ALLOWED_USER_IDS }}
+        run: .github/scripts/deploy_bot.sh
