@@ -45,6 +45,12 @@ async def list_unlinked_cards(conn: AsyncConnection) -> list[dict]:
     return await cur.fetchall()
 
 
+async def list_with_card_digits(conn: AsyncConnection) -> list[dict]:
+    """The accounts with card digits, from the household file (id, name, card_last4)."""
+    cur = await conn.execute("SELECT id, name, card_last4 FROM accounts WHERE card_last4 IS NOT NULL ORDER BY id;")
+    return await cur.fetchall()
+
+
 async def claim(conn: AsyncConnection, user_id: int, account_id: int) -> bool:
     """Link the account to the user. False if someone already owns it (the row is locked meanwhile)."""
     cur = await conn.execute("SELECT owner_id FROM accounts WHERE id = %s FOR UPDATE;", (account_id,))

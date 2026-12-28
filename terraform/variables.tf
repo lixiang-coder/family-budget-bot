@@ -38,3 +38,15 @@ variable "neon_database_url" {
   description = "Connection string of the Neon database"
   sensitive   = true
 }
+
+variable "bot_timezone" {
+  type        = string
+  description = "Timezone of the dates that the bot saves and shows"
+  default     = "Asia/Jerusalem"
+}
+
+variable "backup_schedule" {
+  type        = string
+  description = "When the bot's data is copied to S3 (EventBridge schedule, UTC)"
+  default     = "cron(0 1 * * ? *)"
+}

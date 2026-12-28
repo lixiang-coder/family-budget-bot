@@ -108,20 +108,6 @@ async def test_typed_entries_use_exact_and_legacy_rules_without_an_amount_band(d
     assert await merchant_rules.find_category(db, "FUEL DEMO") is None  # amount bands need an amount
 
 
-async def test_the_household_exports_in_the_file_format_and_loads_back(db: psycopg.AsyncConnection) -> None:
-    """/backup sends this export; loading it again changes nothing."""
-    await household.apply(db, _example())
-    await merchant_rules.learn(db, "learned shop", 19, 1001)
-    exported = Household.model_validate(await household.export(db))
-
-    counts = await household.apply(db, exported)
-    assert counts["accounts added"] == 0
-    assert counts["merchant rules added"] == 0 and counts["merchant rules updated"] == 0
-    assert counts["merchant names added"] == 0 and counts["merchant names removed"] == 0
-    assert {r.pattern for r in exported.merchant_rules} >= {"FUEL DEMO", "learned shop"}
-    assert exported.accounts[3].aliases == ("cash", "нал") and exported.accounts[0].card_last4 == "1111"
-
-
 async def test_unknown_categories_are_refused(db: psycopg.AsyncConnection) -> None:
     with pytest.raises(ValueError, match=r"unknown category ids: \[999\]"):
         await household.apply(db, _example(merchant_rules=[{"pattern": "X", "category": 999}]))

@@ -6,10 +6,10 @@ import zoneinfo
 from datetime import datetime, date, timedelta
 from bot.config import Config
 
-def get_local_date() -> date:
-    """Returns the current date in the configured local timezone."""
+def get_local_date(moment: datetime | None = None) -> date:
+    """The date of a moment (by default, now) in the configured local timezone."""
     tz = zoneinfo.ZoneInfo(Config.BOT_TIMEZONE)
-    return datetime.now(tz).date()
+    return (moment.astimezone(tz) if moment else datetime.now(tz)).date()
 
 
 INCOME_KEYWORDS = ['доход', 'зарплата', 'подработка', 'премия', 'плюс', 'income', 'salary']
@@ -30,11 +30,15 @@ def resolve_amount_sign(amount: float, parent_id: int | None) -> float:
 
 logger = logging.getLogger(__name__)
 
-async def parse_expense_message(text: str, user_id: int, conn: psycopg.AsyncConnection) -> List[Dict[str, Any]]:
+async def parse_expense_message(
+    text: str, user_id: int, conn: psycopg.AsyncConnection, today: date | None = None
+) -> List[Dict[str, Any]]:
     """
     Parses a string like 'кола нал 5, такси сбер 150.5'
+    `today` is the day the message was sent; "yesterday" counts from it.
     Returns a list of dictionaries with parsed data.
     """
+    today = today or get_local_date()
     results: List[Dict[str, Any]] = []
     parts: List[str] = text.split(',')
     
@@ -45,18 +49,17 @@ async def parse_expense_message(text: str, user_id: int, conn: psycopg.AsyncConn
             
         words: List[str] = part.split()
         
-        tx_date = None
+        tx_date = today
         words_lower = [w.lower() for w in words]
         
         if 'вчера' in words_lower or 'yesterday' in words_lower:
-            tx_date = (get_local_date() - timedelta(days=1)).isoformat()
+            tx_date = today - timedelta(days=1)
             target_word = 'вчера' if 'вчера' in words_lower else 'yesterday'
             words.pop(words_lower.index(target_word))
         elif 'позавчера' in words_lower:
-            tx_date = (get_local_date() - timedelta(days=2)).isoformat()
+            tx_date = today - timedelta(days=2)
             words.pop(words_lower.index('позавчера'))
         elif 'сегодня' in words_lower or 'today' in words_lower:
-            tx_date = get_local_date().isoformat()
             target_word = 'сегодня' if 'сегодня' in words_lower else 'today'
             words.pop(words_lower.index(target_word))
 
@@ -122,7 +125,7 @@ async def parse_expense_message(text: str, user_id: int, conn: psycopg.AsyncConn
             'account_alias': account_alias,
             'category_id': category_id,
             'comment': comment,
-            'date': tx_date
+            'date': tx_date.isoformat()
         })
         
     return results
@@ -139,12 +142,14 @@ async def resolve_category_from_alias(item_name: str, conn: psycopg.AsyncConnect
     """Find the category of a typed item name (app.merchant_rules)."""
     return await merchant_rules.find_category(conn, item_name.lower().strip())
 
-async def process_expense_text(text: str, user_id: int, conn: psycopg.AsyncConnection) -> List[Dict[str, Any]]:
+async def process_expense_text(
+    text: str, user_id: int, conn: psycopg.AsyncConnection, today: date | None = None
+) -> List[Dict[str, Any]]:
     """
     Parse a manual entry message. All or nothing: if any part can't be read, only the
     parts with errors are returned, so nothing is saved and the user can resend the message.
     """
-    results = await parse_expense_message(text, user_id, conn)
+    results = await parse_expense_message(text, user_id, conn, today)
     errors = [item for item in results if 'error' in item]
     return errors or results
 

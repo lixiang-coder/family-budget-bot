@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -57,7 +57,7 @@ def test_main_runs_migrations_before_polling() -> None:
 
     calls: list[str] = []
     app = MagicMock()
-    app.run_polling.side_effect = lambda: calls.append("polling")
+    app.run_polling.side_effect = lambda **_: calls.append("polling")
 
     with patch.object(bot.main.Config, "TELEGRAM_TOKEN", "test_token"), \
          patch("bot.main.run_migrations", side_effect=lambda: calls.append("migrations")), \
@@ -68,8 +68,24 @@ def test_main_runs_migrations_before_polling() -> None:
 
     assert calls == ["migrations", "polling"]
     # The connection pool opens inside the bot's event loop and closes on shutdown.
-    configured.post_init.assert_called_once_with(bot.main._open_db_pool)
+    configured.post_init.assert_called_once_with(bot.main._prepare)
     configured.post_init.return_value.post_shutdown.assert_called_once_with(bot.main._close_db_pool)
+
+
+async def test_polling_does_not_switch_off_the_bot_in_aws() -> None:
+    """Polling deletes the webhook when it starts, so it must not start with the token of the live bot."""
+    import bot.main
+
+    app = MagicMock()
+    app.bot.get_webhook_info = AsyncMock(return_value=MagicMock(url="https://example.lambda-url.on.aws/"))
+    with patch("db.pool.open_pool", new_callable=AsyncMock) as open_pool:
+        with pytest.raises(bot.main.WebhookIsSetError):
+            await bot.main._prepare(app)
+        open_pool.assert_not_called()
+
+        app.bot.get_webhook_info.return_value.url = ""
+        await bot.main._prepare(app)
+        open_pool.assert_awaited_once()
 
 
 def test_init_db_is_removed() -> None:

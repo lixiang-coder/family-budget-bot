@@ -123,7 +123,7 @@ def report(conn: psycopg.Connection) -> str:
 
 
 def main() -> None:
-    with psycopg.connect(Config.db_conninfo(), **CONNECTION_KWARGS) as conn:
+    with psycopg.connect(Config.direct_db_conninfo(), **CONNECTION_KWARGS) as conn:
         conn.read_only = True
         print(report(conn))
 

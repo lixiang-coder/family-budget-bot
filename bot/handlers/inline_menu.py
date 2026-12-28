@@ -68,6 +68,12 @@ async def inline_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             await link_account_callback_handler(update, context)
             return
 
+        # 1c. Questions about a statement file
+        elif data.startswith("stmt:"):
+            from bot.handlers.document import statement_callback_handler
+            await statement_callback_handler(update, context)
+            return
+
         # 2. Main Edit Menu (List of transactions)
         if data.startswith("edit_main:"):
             parts = data.split(":")

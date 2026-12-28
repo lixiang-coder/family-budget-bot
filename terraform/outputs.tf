@@ -19,3 +19,13 @@ output "github_lambda_deploy_role_arn" {
   value       = aws_iam_role.github_lambda_deploy.arn
   sensitive   = true
 }
+
+output "bot_function_name" {
+  description = "Function of the bot; a direct call manages the webhook (README)"
+  value       = aws_lambda_function.bot.function_name
+}
+
+output "bot_webhook_url" {
+  description = "Address for the Telegram webhook"
+  value       = aws_lambda_function_url.bot.function_url
+}

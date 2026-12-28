@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -13,21 +12,12 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path.cwd()))  # the repo root
 
 from storage.s3 import build_s3_key, upload_file_to_s3  # noqa: E402
+from storage.statements import EXTENSIONS, build_file_name  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
 STATE_FILE = Path.home() / ".local/state/my_family_budget/uploaded_statements.json"
 SOURCES = {"Binleumi": "leumi", "Bit": "bit", "IsraCard": "isracard"}
-EXTENSIONS = {".xls", ".xlsx", ".csv"}
-ISRACARD_BANK_NAME = re.compile(r"(\d{4})_(0[1-9]|1[0-2])_(\d{4})")  # 1111_12_2026
-
-
-def build_file_name(source: str, path: Path) -> str:
-    """The name in S3. The bank names Isracard files card_MM_YYYY, they are stored as card_YYYY_MM."""
-    if source == "isracard" and (match := ISRACARD_BANK_NAME.fullmatch(path.stem)):
-        card, month, year = match.groups()
-        return f"{card}_{year}_{month}{path.suffix}"
-    return path.name
 
 
 def upload_statements(folder: Path, bucket: str, state_file: Path) -> int:

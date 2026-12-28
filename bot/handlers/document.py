@@ -1,273 +1,130 @@
-import logging
-import os
+"""A statement file sent to the bot goes to S3 under the same name as from the computer.
+
+The bot does not read the file. What it cannot learn from the file name, it asks with buttons. Nothing
+is remembered between the presses: the question is a reply to the file's message, so the file is found
+again from there, and the answers so far are in the button's data, "stmt:<bank>:<period>:<account id>".
+"""
 import asyncio
-from datetime import datetime
-from telegram import Update, Message
+import logging
+import tempfile
+from datetime import date
+from pathlib import Path
+
+from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ContextTypes
-from bot.services.importer import BitCardAccountMissing, import_excel_file
-from budget_core.household import HouseholdNotLoaded
-from db import accounts, merchant_rules, pool
-from db.transactions import latest_date, save_statement_rows
-from bot.services.statement_batch import prepare_statement_batch
+
+from bot.config import Config
 from bot.handlers.common import check_access
+from bot.services.expense import get_local_date
 from bot.texts import get_text
-from bot.services.backup import create_database_dump
+from db import accounts, pool
+from storage.s3 import build_s3_key, upload_file_to_s3
+from storage.statements import EXTENSIONS, detect_source, find_card, full_name, name_for_period
 
 logger = logging.getLogger(__name__)
 
-# Key: user_id (int)
-# Value: dict containing:
-#   'documents': list[dict] - list of document info dicts
-#   'status_msg': Message - the telegram message showing current status
-#   'task': asyncio.Task - the active timer task that triggers batch processing
-DEBOUNCE_JOBS: dict[int, dict] = {}
+CALLBACK_PREFIX = "stmt:"
+BANKS = {"leumi": "Leumi", "isracard": "Isracard", "bit": "Bit"}
+Reply = tuple[str, InlineKeyboardMarkup | None]
+
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """
-    Handles uploaded Excel files for transaction import using a debounce mechanism.
-    """
+    """A new file: send it to S3, or ask the first question."""
     if not await check_access(update):
         return
-
-    lang = update.effective_user.language_code or "en"
-    user_id = update.effective_user.id
-    
-    document = update.message.document
-    if not document:
+    message = update.message
+    lang = update.effective_user.language_code
+    document = message.document
+    if Path(document.file_name or "").suffix.lower() not in EXTENSIONS:
+        await message.reply_text(get_text("import_invalid_extension", lang))
         return
-
-    # Check file extension
-    file_name = document.file_name
-    if not file_name:
+    if not Config.LANDING_BUCKET:
+        await message.reply_text(get_text("statement_off", lang))
         return
-        
-    file_name_lower = file_name.lower()
-    if not (file_name_lower.endswith('.xlsx') or file_name_lower.endswith('.xls') or file_name_lower.endswith('.csv')):
-        await update.message.reply_text(
-            get_text("import_invalid_extension", lang)
-        )
+    text, keyboard = await _next_step(message, detect_source(document.file_name), None, None, lang, context)
+    # do_quote makes it a reply to the file, which the button press needs.
+    await message.reply_text(text, reply_markup=keyboard, do_quote=True)
+
+
+async def statement_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """An answer to a question about a file. The caller has checked the access."""
+    query = update.callback_query
+    lang = update.effective_user.language_code
+    # Telegram leaves the messages out when they are too old or deleted.
+    file_message = query.message.reply_to_message if isinstance(query.message, Message) else None
+    if file_message is None or file_message.document is None:
+        await query.edit_message_text(get_text("statement_file_gone", lang))
         return
-
-    file_id = document.file_id
-    caption = update.message.caption
-
-    doc_info = {
-        'file_id': file_id,
-        'file_name': file_name,
-        'caption': caption,
-    }
-
-    if user_id in DEBOUNCE_JOBS:
-        # Cancel the previous timer task
-        DEBOUNCE_JOBS[user_id]['task'].cancel()
-        
-        # Append the new document info
-        DEBOUNCE_JOBS[user_id]['documents'].append(doc_info)
-        
-        # Update the status message to show the incremented count
-        status_msg = DEBOUNCE_JOBS[user_id]['status_msg']
-        count = len(DEBOUNCE_JOBS[user_id]['documents'])
-        try:
-            await status_msg.edit_text(
-                get_text("import_status_received", lang, count=str(count))
-            )
-        except Exception as edit_err:
-            logger.warning(f"Failed to edit status message: {edit_err}")
-    else:
-        # First document of the batch, create a new status message
-        status_msg = await update.message.reply_text(
-            get_text("import_status_received", lang, count="1")
-        )
-        DEBOUNCE_JOBS[user_id] = {
-            'documents': [doc_info],
-            'status_msg': status_msg,
-            'task': None
-        }
-
-    # Start the delayed processing task
-    task = asyncio.create_task(run_delayed_processing(user_id, lang, context))
-    DEBOUNCE_JOBS[user_id]['task'] = task
-
-
-async def run_delayed_processing(user_id: int, lang: str, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """
-    Waits for the debounce timer to expire, then removes the job from active list
-    and initiates the batch document processing.
-    """
-    try:
-        # Wait for the debounce delay window (1.8 seconds)
-        await asyncio.sleep(1.8)
-        
-        # Pop the job from active jobs to allow any new incoming files to start a new batch
-        job = DEBOUNCE_JOBS.pop(user_id, None)
-        if not job:
-            return
-            
-        documents = job['documents']
-        status_msg = job['status_msg']
-        
-        # Update status message to indicate processing has started
-        try:
-            await status_msg.edit_text(
-                get_text("import_status_processing", lang, count=str(len(documents)))
-            )
-        except Exception as edit_err:
-            logger.warning(f"Failed to edit status message: {edit_err}")
-
-        # Process the collected documents as a single batch
-        await process_batch(user_id, documents, status_msg, lang, context)
-        
-    except asyncio.CancelledError:
-        # Task was cancelled due to a new incoming file, which is expected behaviour
-        pass
-    except Exception as e:
-        logger.error(f"Error in run_delayed_processing for user {user_id}: {e}", exc_info=True)
-
-
-async def process_batch(
-    user_id: int, 
-    documents: list[dict], 
-    status_msg: Message, 
-    lang: str, 
-    context: ContextTypes.DEFAULT_TYPE
-) -> None:
-    """
-    Downloads, parses, runs backup, and saves transactions for all documents in the batch.
-    """
-    temp_dir = "temp_imports"
-    if not os.path.exists(temp_dir):
-        os.makedirs(temp_dir)
-
-    all_transactions = []
-    failed_files: list[tuple[str, str]] = []
-
-    # Card-paid lines in a Bit export belong to the uploader's own card.
-    async with pool.connection() as conn:
-        card_account = await accounts.find_owned_card(conn, user_id)
-        roles = await accounts.load_roles(conn)
-    bit_card_account_id = card_account["id"] if card_account else None
-
-    # 1. Download and parse all documents
-    for doc in documents:
-        file_id = doc['file_id']
-        file_name = doc['file_name']
-        caption = doc.get('caption')
-        file_path = os.path.join(temp_dir, file_name)
-        
-        try:
-            # Download file
-            file = await context.bot.get_file(file_id)
-            await file.download_to_drive(file_path)
-            
-            # Parse file
-            transactions = import_excel_file(
-                file_path, roles, hint=caption, bit_card_account_id=bit_card_account_id
-            )
-            
-            if transactions:
-                # Pre-filter for Bit statements based on latest DB date
-                if transactions[0].get('source_type') == 'import_bit':
-                    async with pool.connection() as conn:
-                        max_date = await latest_date(conn, 'import_bit')
-                    if max_date:
-                        if isinstance(max_date, datetime):
-                            max_date = max_date.date()
-                        # Only keep transactions that are newer than or equal to the max date
-                        transactions = [tx for tx in transactions if tx['date'].date() >= max_date]
-            
-            if not transactions:
-                failed_files.append((
-                    file_name,
-                    "Нет новых транзакций" if lang == 'ru' else "No new transactions"
-                ))
-            else:
-                all_transactions.extend(transactions)
-                
-        except BitCardAccountMissing:
-            failed_files.append((file_name, get_text("import_bit_no_card", lang)))
-        except Exception as parse_err:
-            logger.error(f"Error parsing file {file_name}: {parse_err}", exc_info=True)
-            failed_files.append((file_name, str(parse_err)))
-        finally:
-            # Clean up downloaded file
-            if os.path.exists(file_path):
-                try:
-                    os.remove(file_path)
-                except Exception as cleanup_err:
-                    logger.warning(f"Failed to remove temp file {file_path}: {cleanup_err}")
-
-    # If no transactions were parsed from any file, report the errors
-    if not all_transactions:
-        report = get_text("import_no_transactions", lang)
-        if failed_files:
-            report += get_text("import_report_errors", lang)
-            for fname, err in failed_files:
-                report += f"\n- <code>{fname}</code>: {err}"
-        try:
-            await status_msg.edit_text(report, parse_mode='HTML')
-        except Exception as edit_err:
-            logger.error(f"Failed to edit status message with errors: {edit_err}")
-        return
-
-    # 2. Perform a single database backup before importing any data
-    try:
-        logger.info("Creating database backup before importing transaction batch...")
-        backup_path = await create_database_dump()
-        if backup_path:
-            logger.info(f"Database backup created successfully: {backup_path}")
-        else:
-            logger.warning("Failed to create database backup before importing. Proceeding with import.")
-    except Exception as backup_err:
-        logger.error(f"Error during pre-import backup creation: {backup_err}. Proceeding with import.")
-
-    # 3. Save transactions to database
-    inserted_count = 0
-    try:
-        async with pool.connection() as conn:
-            # The household's rules and names, to categorize the lines
-            rules = await merchant_rules.get_rules(conn)
-            names = await merchant_rules.get_names(conn)
-
-            all_transactions = prepare_statement_batch(all_transactions, rules, names, roles)
-
-            # Save to DB (one atomic batch)
-            inserted_count = await save_statement_rows(conn, user_id, all_transactions)
-    except HouseholdNotLoaded as missing:
-        logger.error(f"Import for user {user_id} needs household data: {missing}")
-        try:
-            await status_msg.edit_text(str(missing))
-        except Exception:
-            pass
-        return
-    except Exception as db_err:
-        logger.error(f"Database error during batch saving for user {user_id}: {db_err}", exc_info=True)
-        try:
-            await status_msg.edit_text(
-                get_text("database_error", lang),
-                parse_mode='HTML'
-            )
-        except Exception:
-            pass
-        return
-
-    # 4. Compile success report and errors
-    total_count = len(all_transactions)
-    duplicates = total_count - inserted_count
-
-    report = get_text(
-        "import_report_success", 
-        lang, 
-        total_count=str(total_count), 
-        inserted_count=str(inserted_count), 
-        duplicates=str(duplicates)
+    source, period, account_id = (query.data.split(":")[1:] + ["", ""])[:3]
+    text, keyboard = await _next_step(
+        file_message, source, period or None, int(account_id) if account_id else None, lang, context
     )
+    await query.edit_message_text(text, reply_markup=keyboard)
 
-    if failed_files:
-        report += get_text("import_report_errors", lang)
-        for fname, err in failed_files:
-            report += f"\n- <code>{fname}</code>: {err}"
 
+async def _next_step(
+    message: Message, source: str | None, period: str | None, account_id: int | None,
+    lang: str | None, context: ContextTypes.DEFAULT_TYPE,
+) -> Reply:
+    """Ask for the first thing that is missing, or send the file."""
+    document = message.document
+    if source is None:
+        return get_text("statement_ask_bank", lang), _keyboard([(name, key) for key, name in BANKS.items()])
+    name = full_name(source, document.file_name)
+    if name is None:
+        if period is None:
+            question = "statement_ask_year" if source == "bit" else "statement_ask_month"
+            periods = _periods(source, get_local_date(message.date))
+            return get_text(question, lang, bank=BANKS[source]), _keyboard(
+                [(label, f"{source}:{value}") for label, value in periods]
+            )
+        card = None
+        if source == "isracard":
+            card = find_card(document.file_name)
+            if card is None:
+                async with pool.connection() as conn:
+                    cards = await accounts.list_with_card_digits(conn)
+                card = next((c["card_last4"] for c in cards if c["id"] == account_id), None)
+                if card is None:
+                    if not cards:
+                        return get_text("statement_no_cards", lang), None
+                    return get_text("statement_ask_card", lang), _keyboard(
+                        [(_card_label(c, lang), f"{source}:{period}:{c['id']}") for c in cards], per_row=1
+                    )
+        name = name_for_period(source, period, Path(document.file_name).suffix, card)
+    return await _send(document, source, name, lang, context), None
+
+
+async def _send(
+    document: Document, source: str, name: str, lang: str | None, context: ContextTypes.DEFAULT_TYPE
+) -> str:
     try:
-        await status_msg.edit_text(report, parse_mode='HTML')
-    except Exception as send_err:
-        logger.error(f"Failed to edit final status report: {send_err}")
+        file = await context.bot.get_file(document.file_id)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "statement"
+            await file.download_to_drive(path)
+            await asyncio.to_thread(upload_file_to_s3, path, Config.LANDING_BUCKET, build_s3_key(source, name), {})
+    except Exception:
+        logger.exception("A statement was not sent to S3")
+        return get_text("statement_failed", lang)
+    return get_text("statement_sent", lang, bank=BANKS[source], name=name)
+
+
+def _periods(source: str, today: date) -> list[tuple[str, str]]:
+    """Button labels and values, oldest first. Bit exports a whole year, the others a month."""
+    if source == "bit":
+        return [(str(year), str(year)) for year in (today.year - 1, today.year)]
+    # Isracard names a statement by the month of the charge, which may be the next one.
+    newest = 1 if source == "isracard" else 0
+    months = [today.year * 12 + today.month - 1 + offset for offset in range(newest - 5, newest + 1)]
+    return [(f"{m % 12 + 1:02}.{m // 12}", f"{m // 12}_{m % 12 + 1:02}") for m in months]
+
+
+def _card_label(account: dict, lang: str | None) -> str:
+    name = account["name"].get(lang or "en") or account["name"].get("ru", "")
+    return f"{name} •{account['card_last4']}"
+
+
+def _keyboard(options: list[tuple[str, str]], per_row: int = 3) -> InlineKeyboardMarkup:
+    buttons = [InlineKeyboardButton(label, callback_data=CALLBACK_PREFIX + data) for label, data in options]
+    return InlineKeyboardMarkup([buttons[i:i + per_row] for i in range(0, len(buttons), per_row)])

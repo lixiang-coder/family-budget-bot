@@ -7,7 +7,7 @@
 [![Security: Hardened](https://img.shields.io/badge/DB_Access-Direct%20%2F%20SSH%20Tunnel-informational)](#-tech-stack--port-mapping)
 [![Status: In Progress](https://img.shields.io/badge/Status-In%20Progress-yellow)](#-roadmap--backlog)
 
-**Family Budget Bot** is a private, bilingual (English/Russian) Telegram bot designed for family finance tracking. It records expenses from short text messages and imports bank, credit card and Bit statements into PostgreSQL, reconciling them with what was entered by hand.
+**Family Budget Bot** is a private, bilingual (English/Russian) Telegram bot designed for family finance tracking. It records expenses from short text messages and stores the bank, credit card and Bit statements it is sent in S3, from where they are loaded into PostgreSQL.
 
 ---
 
@@ -15,19 +15,32 @@
 
 ```mermaid
 graph TD
-    TelegramUser[Telegram User] <--> |Commands / Text / Files| Bot[Telegram Budget Bot]
-    Bot <--> |psycopg3 / Port 5432| DB[(PostgreSQL 18)]
-    DBClient[Local Client: DBeaver] -.-> |Direct / SSH Tunnel| DB
-    DB -.-> |Automatic db_dump| Backup[./backups/]
+    TelegramUser[Telegram User] <--> |Commands / Text / Files| Telegram
+    Telegram --> |Webhook| Bot[Lambda: bot]
+    Bot --> |Replies| Telegram
+    Bot <--> |Expenses| DB[(Neon: PostgreSQL 18)]
+    Bot --> |Statement files| S3[(S3)]
+    S3 --> |New file| Ingestion[Lambda: anonymize, load]
+    Ingestion --> DB
+    Schedule[Every night] --> Backup[Lambda: backup]
+    DB --> Backup
+    Backup --> |Dump| S3
+    Backup -.-> |Failed or missing| Alert[Lambda: alert]
+    Alert --> |Message| Telegram
 ```
+
+Nothing runs all the time: Telegram wakes the bot up, and the database sleeps when nobody uses it.
+
+> [!IMPORTANT]
+> Until the [switch](#6-switching-the-bot-to-lambda-once) the working bot is the one on the server, with its own PostgreSQL.
 
 ---
 
 ## ✨ Core Features
 
 *   💬 **Quick Text Entry:** One message can log several expenses in the format `item account amount [comment]`, separated by commas (e.g. *"coffee cash 15, bus card 6 yesterday"*). Account words are aliases from `account_aliases`; *"yesterday"/"today"* set the date. If any part can't be read, nothing is saved and the bot replies with the expected format.
-*   ⏳ **Debounced Batch Statement Loading:** Groups multiple statement uploads (Excel/XLSX) sent in a single batch, processes them in one operation, and outputs a single aggregated report to avoid message spam.
-*   📊 **Bit Statement Import & Reconciliation:** Parses Bit CSV exports, matches/enriches existing bank and credit card statement transactions, and handles direct card expenses and transit balance movements without duplication.
+*   📄 **Statement Upload:** Send a bank, credit card or Bit statement (`.xls`, `.xlsx`, `.csv`). The bot asks with buttons for what the file name does not say (bank, card, month) and stores the file in S3 under the same name as `scripts/upload_statements.py` does. A file for the same period replaces the stored one. The bot does not read the file.
+*   🔁 **No Double Expenses:** Telegram may deliver the same message twice, even at the same moment. It is saved once.
 *   🗃 **Alias Learning:** Changing a transaction's category from the bot's menu asks for the scope. "This purchase only" is kept as a manual category of that transaction and wins over the automatic one. "The whole shop" also changes the shop's rule in `app.merchant_rules`, so future statements are categorized automatically, and fills in the shop's uncategorized transactions. For typed entries and Bit transfers the rule is the description plus the comment.
 *   🤖 **Bilingual Interface:** Supports dynamic runtime localization (English/Russian) through a centralized translation system (`bot/texts.py`).
 *   🔒 **Access Control Whitelist:** Restricts access to predefined Telegram User IDs with granular admin flags (`is_admin`).
@@ -38,8 +51,8 @@ graph TD
 
 | Service | Technology | Port (Host:Container) | Description |
 | :--- | :--- | :--- | :--- |
-| **Bot Ingestion** | Python 3.12 + `uv` | *N/A (Stateless)* | Telegram webhook/polling daemon |
-| **Database** | PostgreSQL 18 | `5433:5432` | Primary transactional storage |
+| **Bot** | Python 3.12 + `uv`, AWS Lambda | *N/A (Stateless)* | Telegram webhook; polling when run locally |
+| **Database** | PostgreSQL 18, Neon | `5433:5432` in Docker | Primary transactional storage |
 | **DB Administration** | DBeaver / CLI | *Via SSH Tunnel / Host Port* | Direct administration without exposed web GUIs |
 
 ---
@@ -63,7 +76,11 @@ The project features a fully automated CI/CD pipeline configured via GitHub Acti
     *   Launches services using `docker compose` in detached mode.
 
 ### Lambda Functions
-A separate workflow, `deploy_lambda.yaml`, runs on pushes to `develop` that change `ingestion/`, `budget_core/`, `uv.lock` or the workflow itself. When the bot moves to the new code, change the branch to `main` in the workflow and in the role's trust policy (`terraform/main.tf`). It tests the package code, builds the package with `ingestion/build_lambda.sh`, puts it into the landing bucket and updates both functions. It signs in to AWS through an IAM role (OIDC), so the repository holds no AWS keys; the role ARN is in the `AWS_LAMBDA_DEPLOY_ROLE_ARN` secret. Without that secret the package is only built. After the first upload Terraform leaves the package alone.
+A separate workflow, `deploy_lambda.yaml`, runs on pushes to `develop` that change the code of the functions. When the bot moves to the new code, change the branch to `main` in the workflow and in the role's trust policy (`terraform/main.tf`). It has two jobs:
+*   **Statement functions:** tests the package code, builds the package with `ingestion/build_lambda.sh`, puts it into the landing bucket and updates both functions.
+*   **Bot:** builds `bot/build_lambda.sh` and `maintenance/build_lambda.sh`, then runs `.github/scripts/deploy_bot.sh`. It copies the `TELEGRAM_TOKEN` and `ALLOWED_USER_IDS` secrets to the AWS Parameter Store, applies the migrations and updates the bot last. If a migration fails, the bot keeps its old code. For a moment the old code works with the new schema, so a migration must allow that: remove a column only after the code that uses it is gone. Until Terraform creates the functions, the job deploys nothing and shows a warning.
+
+The workflow signs in to AWS through an IAM role (OIDC), so the repository holds no AWS keys; the role ARN is in the `AWS_LAMBDA_DEPLOY_ROLE_ARN` secret. Without that secret the package is only built. After the first upload Terraform leaves the package alone.
 
 > [!NOTE]
 > Don't put `[skip ci]` in commit messages or PR titles. It skips the whole pipeline, including **Run Tests**, which branch protection requires, so the PR can't be merged. Docs-only changes are detected automatically and don't deploy.
@@ -77,12 +94,15 @@ Create a `.env` file in the root directory (based on `env.example`):
 ```env
 TELEGRAM_TOKEN="your_telegram_bot_token"
 ALLOWED_USER_IDS="your_allowed_telegram_user_ids"
+AWS_S3_LANDING_BUCKET_NAME="your_s3_landing_bucket_name"
 DB_HOST="pgdatabase"
 DB_PORT=5432
 DB_NAME="your_db_name"
 DB_USER="your_db_user"
 DB_PASSWORD="your_db_password"
 ```
+To use Neon, set `NEON_DATABASE_URL` instead of the `DB_*` parts. A local bot gets messages by polling and refuses to start with a token whose webhook is set, because polling would switch the webhook off. Use a test bot's token.
+
 
 ### 2. Running Locally with Docker
 Ensure Docker and Compose are installed, then run:
@@ -102,7 +122,7 @@ To change the schema, add a new revision (`uv run alembic revision -m "describe 
 docker compose exec -T budget_bot python scripts/load_household.py --dry-run - < household.yaml  # check first
 docker compose exec -T budget_bot python scripts/load_household.py - < household.yaml
 ```
-Loading is idempotent and never removes learned rules; it prints counts only. Statement uploads are refused with a hint until the accounts have their roles. The `/backup` command also exports the current household in this format.
+Loading is idempotent and never removes learned rules; it prints counts only.
 
 ### 3. Running Locally without Docker (for debugging)
 Install Astral `uv` and run:
@@ -118,7 +138,7 @@ docker run --rm -d --name budget-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PAS
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:55432/postgres uv run pytest
 ```
 
-Statement parsing lives in `budget_core/parsers/`: pure functions from file bytes to typed records, with no Telegram or database code. `bot/services/importer.py` books those records into the bot's transactions. Parser tests run on fake statement files in `tests/fixtures/statements/` (made-up values, real layouts). Each one has a `.core.json` with the parsed statement and an `.expected.json` with what the bot imports from it. The files are generated by `tests/fixtures/statements/build_fixtures.py`, which needs LibreOffice for the `.xls` file. After changing a parser or a fixture on purpose, refresh the expected outputs with `UPDATE_GOLDENS=1 uv run pytest tests/core/test_core_parsers.py tests/test_statement_fixtures.py` and review the diff.
+Statement parsing lives in `budget_core/parsers/`: pure functions from file bytes to typed records, with no Telegram or database code. `bot/services/importer.py` books those records into the bot's transactions; the bot itself no longer calls it, only the scenario tests do. Parser tests run on fake statement files in `tests/fixtures/statements/` (made-up values, real layouts). Each one has a `.core.json` with the parsed statement and an `.expected.json` with what the bot imports from it. The files are generated by `tests/fixtures/statements/build_fixtures.py`, which needs LibreOffice for the `.xls` file. After changing a parser or a fixture on purpose, refresh the expected outputs with `UPDATE_GOLDENS=1 uv run pytest tests/core/test_core_parsers.py tests/test_statement_fixtures.py` and review the diff.
 
 `ingestion/` is the code of two AWS Lambda functions. The first one makes the copies: for every new or replaced statement under `source=<bank>/` in the landing bucket it writes a Parquet copy to `anonymized/source=<bank>/`, with the card owner's name instead of the card number. The raw file stays as it is. Build the package with `ingestion/build_lambda.sh`; the handler is `ingestion.handler.handler`. The zip is over 50 MB, so it is deployed through S3. The function needs one environment variable:
 ```
@@ -130,6 +150,17 @@ The same package has a second function, `ingestion.load.handler`. For every new 
 ```
 NEON_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
 ```
+
+The bot is four more functions, all created in `terraform/`:
+
+| Function | Handler | What it does |
+| :--- | :--- | :--- |
+| `family-budget-bot-prod` | `bot.webhook.handler` | One Telegram message per call. Its address is public, so it answers 403 to everyone without Telegram's secret token. |
+| `family-budget-migrate-bot-prod` | `maintenance.migrate.handler` | Applies new migrations. The deploy calls it; the bot never does it at start. |
+| `family-budget-backup-bot-prod` | `maintenance.backup.handler` | Copies the bot's data to S3 every night and when an admin sends `/backup`. |
+| `family-budget-alert-bot-prod` | `maintenance.alert.handler` | Tells the admin in Telegram that a nightly copy failed or that there has been none for 26 hours. CloudWatch alarms call it. |
+
+A direct call of the bot's function (by someone with rights in AWS) manages the webhook: `{"task": "webhook_info"}`, `{"task": "set_webhook", "url": "https://..."}` or `{"task": "delete_webhook"}`.
 
 Reconciliation is described as data in `tests/fixtures/scenarios/`: short stories about a fake household (manual entries, statement imports) and the ledger they must produce. `tests/integration/test_scenarios.py` replays them through the bot. The format is in that folder's `README.md`.
 
@@ -152,12 +183,29 @@ Findings are always redacted, because the CI logs of a public repo are public.
 
 GitHub push protection is also enabled for the repo. It refuses pushes that contain known token formats (for example AWS keys or Telegram bot tokens).
 
-### 5. Restoring a Backup
-Restoring is a manual, explicit operation. Get a backup (for example from the bot's `/backup` command, or a pre-deploy `backup_before_deploy_*.dump` on the server), then run from the directory containing `compose.yaml`:
+### 5. Backups
+Every night the bot's data (schemas `app` and `budget`) is copied to `backups/bot_daily.sql.gz` in the landing bucket, on Sundays also to `backups/bot_weekly.sql.gz`. `/backup` makes the same copy at once, as `backups/bot_manual.sql.gz`, and says whether it worked. S3 keeps 5 copies: the last 2 daily, 2 weekly and 1 manual, as versions of these objects. The statement tables `raw_*` are not copied: they can be loaded again from the files.
+
+To restore a copy, download it and run:
 ```bash
-./scripts/restore_db.sh path/to/backup.sql   # or .dump
+aws s3 cp s3://<landing bucket>/backups/bot_daily.sql.gz .
+NEON_DATABASE_URL=... uv run python scripts/restore_db.py bot_daily.sql.gz --replace
 ```
-The script asks you to type the database name, stops the bot, replaces the `app` and `budget` schemas with the backup, and starts the bot again; the bot then applies any missing migrations. Plain `.sql` backups are restored in a single transaction, so a failed restore changes nothing.
+For an older copy, list the versions with `aws s3api list-object-versions --prefix backups/` and download one with `aws s3api get-object --version-id`.
+
+The script shows what is in the file, asks you to type the database name, replaces the bot's data and applies missing migrations. The tables `raw_*` are not touched. It compares the row counts of every table and the sum of the operations with the file. Everything is one transaction, so after any error the database is as it was. Without `--replace` it refuses to run if the bot's data is already there. It also reads plain dumps (`.sql`) and, with `pg_restore` installed, custom-format ones (`.dump`, such as `backup_before_deploy_*.dump` on the server).
+
+### 6. Switching the Bot to Lambda (once)
+1. Build the packages: `ingestion/build_lambda.sh`, `bot/build_lambda.sh`, `maintenance/build_lambda.sh` (the last one needs docker).
+2. Run `terraform apply`.
+3. Run the **Deploy Lambda** workflow again: it stores the bot's token and user IDs in AWS.
+4. Stop the bot on the server and make a dump of its database.
+5. Load the dump into Neon: `NEON_DATABASE_URL=... uv run python scripts/restore_db.py dump.sql`.
+6. Call `family-budget-backup-bot-prod` once and check that the copy is in S3.
+7. Call the bot's function with `{"task": "set_webhook", "url": "<terraform output bot_webhook_url>"}`. Messages sent in the meantime are delivered now.
+8. Remove the server deploy from `deploy.yaml`. Otherwise the next push to `main` starts the old bot again, and it switches the webhook off.
+
+To go back: call the function with `{"task": "delete_webhook"}` and start the bot on the server. Expenses entered after the switch are then only in Neon.
 
 ---
 
