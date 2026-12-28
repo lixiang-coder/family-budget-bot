@@ -10,6 +10,33 @@ locals {
   iam_load_statements_policy  = "${var.project_name}-load-statements-policy-${var.environment}"
   lambda_load_statements_name = "${var.project_name}-load-statements-${var.environment}"
 
+  iam_bot_name    = "${var.project_name}-bot-${var.environment}"
+  iam_bot_policy  = "${var.project_name}-bot-policy-${var.environment}"
+  lambda_bot_name = "${var.project_name}-bot-${var.environment}"
+
+  iam_migrate_bot_name    = "${var.project_name}-migrate-bot-${var.environment}"
+  iam_migrate_bot_policy  = "${var.project_name}-migrate-bot-policy-${var.environment}"
+  lambda_migrate_bot_name = "${var.project_name}-migrate-bot-${var.environment}"
+
+  iam_backup_bot_name           = "${var.project_name}-backup-bot-${var.environment}"
+  iam_backup_bot_policy         = "${var.project_name}-backup-bot-policy-${var.environment}"
+  lambda_backup_bot_name        = "${var.project_name}-backup-bot-${var.environment}"
+  eventbridge_backup_bot_name   = "${var.project_name}-backup-bot-${var.environment}"
+  sns_alerts_name               = "${var.project_name}-alerts-${var.environment}"
+  alarm_backup_bot_failed_name  = "${var.project_name}-backup-bot-failed-${var.environment}"
+  alarm_backup_bot_missing_name = "${var.project_name}-backup-bot-missing-${var.environment}"
+
+  # The keys are in maintenance/backup.py.
+  s3_backup_daily_prefix  = "backups/bot_daily"
+  s3_backup_weekly_prefix = "backups/bot_weekly"
+
+  # The names are in bot/webhook.py and .github/scripts/deploy_bot.sh.
+  ssm_bot_prefix = "/${var.project_name}/${var.environment}/bot"
+  ssm_bot_parameter_arns = [
+    for name in ["telegram-token", "allowed-user-ids"] :
+    "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.ssm_bot_prefix}/${name}"
+  ]
+
   iam_github_lambda_deploy_name   = "${var.project_name}-github-lambda-deploy-${var.environment}"
   iam_github_lambda_deploy_policy = "${var.project_name}-github-lambda-deploy-policy-${var.environment}"
 

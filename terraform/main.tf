@@ -61,6 +61,35 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_landing_zone_lifecycle" {
     }
   }
 
+  # The backups overwrite the same objects: the current version and these older ones are kept.
+  rule {
+    id     = "keep-3-daily-backups"
+    status = "Enabled"
+
+    filter {
+      prefix = local.s3_backup_daily_prefix
+    }
+
+    noncurrent_version_expiration {
+      newer_noncurrent_versions = 2
+      noncurrent_days           = 1
+    }
+  }
+
+  rule {
+    id     = "keep-2-weekly-backups"
+    status = "Enabled"
+
+    filter {
+      prefix = local.s3_backup_weekly_prefix
+    }
+
+    noncurrent_version_expiration {
+      newer_noncurrent_versions = 1
+      noncurrent_days           = 1
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.data_landing_zone_versioning]
 }
 
@@ -323,6 +352,331 @@ resource "aws_s3_bucket_notification" "data_landing_zone_notification" {
   ]
 }
 
+data "aws_caller_identity" "current" {}
+
+resource "aws_s3_object" "bot_zip" {
+  bucket      = aws_s3_bucket.data_landing_zone.id
+  key         = "lambda/bot.zip"
+  source      = "${path.module}/../dist/bot.zip"
+  source_hash = filemd5("${path.module}/../dist/bot.zip")
+
+  # GitHub Actions replaces the package after the first upload.
+  lifecycle {
+    ignore_changes = [source_hash, tags_all]
+  }
+}
+
+data "aws_iam_policy_document" "bot_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "bot" {
+  name               = local.iam_bot_name
+  assume_role_policy = data.aws_iam_policy_document.bot_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "bot" {
+  name              = "/aws/lambda/${local.lambda_bot_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "bot_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:PutObject"
+    ]
+    resources = ["${aws_s3_bucket.data_landing_zone.arn}/source=*"]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameters"
+    ]
+    resources = local.ssm_bot_parameter_arns
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.bot.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "bot_policy" {
+  name   = local.iam_bot_policy
+  role   = aws_iam_role.bot.name
+  policy = data.aws_iam_policy_document.bot_policy.json
+}
+
+resource "aws_lambda_function" "bot" {
+  function_name     = local.lambda_bot_name
+  role              = aws_iam_role.bot.arn
+  s3_bucket         = aws_s3_object.bot_zip.bucket
+  s3_key            = aws_s3_object.bot_zip.key
+  s3_object_version = aws_s3_object.bot_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "bot.webhook.handler"
+  memory_size       = 1024
+  timeout           = 60
+
+  environment {
+    variables = {
+      NEON_DATABASE_URL          = var.neon_database_url
+      AWS_S3_LANDING_BUCKET_NAME = aws_s3_bucket.data_landing_zone.bucket
+      BOT_TIMEZONE               = var.bot_timezone
+      # The Telegram token and the user IDs are there; GitHub Actions writes them.
+      BOT_PARAMETERS_PREFIX = local.ssm_bot_prefix
+    }
+  }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
+  }
+}
+
+# The webhook address. It is public, the bot itself rejects everyone without Telegram's secret token.
+resource "aws_lambda_function_url" "bot" {
+  function_name      = aws_lambda_function.bot.function_name
+  authorization_type = "NONE"
+}
+
+# A public address needs both permissions.
+resource "aws_lambda_permission" "bot_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.bot.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_lambda_permission" "bot_url_invoke" {
+  statement_id             = "AllowPublicInvokeViaFunctionUrl"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.bot.function_name
+  principal                = "*"
+  invoked_via_function_url = true
+}
+
+resource "aws_s3_object" "maintenance_zip" {
+  bucket      = aws_s3_bucket.data_landing_zone.id
+  key         = "lambda/maintenance.zip"
+  source      = "${path.module}/../dist/maintenance.zip"
+  source_hash = filemd5("${path.module}/../dist/maintenance.zip")
+
+  # GitHub Actions replaces the package after the first upload.
+  lifecycle {
+    ignore_changes = [source_hash, tags_all]
+  }
+}
+
+data "aws_iam_policy_document" "migrate_bot_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "migrate_bot" {
+  name               = local.iam_migrate_bot_name
+  assume_role_policy = data.aws_iam_policy_document.migrate_bot_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "migrate_bot" {
+  name              = "/aws/lambda/${local.lambda_migrate_bot_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "migrate_bot_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.migrate_bot.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "migrate_bot_policy" {
+  name   = local.iam_migrate_bot_policy
+  role   = aws_iam_role.migrate_bot.name
+  policy = data.aws_iam_policy_document.migrate_bot_policy.json
+}
+
+resource "aws_lambda_function" "migrate_bot" {
+  function_name     = local.lambda_migrate_bot_name
+  role              = aws_iam_role.migrate_bot.arn
+  s3_bucket         = aws_s3_object.maintenance_zip.bucket
+  s3_key            = aws_s3_object.maintenance_zip.key
+  s3_object_version = aws_s3_object.maintenance_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "maintenance.migrate.handler"
+  memory_size       = 512
+  timeout           = 120
+
+  environment {
+    variables = {
+      NEON_DATABASE_URL = var.neon_database_url
+    }
+  }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
+  }
+}
+
+data "aws_iam_policy_document" "backup_bot_assume_role" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "backup_bot" {
+  name               = local.iam_backup_bot_name
+  assume_role_policy = data.aws_iam_policy_document.backup_bot_assume_role.json
+}
+
+resource "aws_cloudwatch_log_group" "backup_bot" {
+  name              = "/aws/lambda/${local.lambda_backup_bot_name}"
+  retention_in_days = var.log_retention_days
+}
+
+data "aws_iam_policy_document" "backup_bot_policy" {
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:PutObject"
+    ]
+    resources = [
+      "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_daily_prefix}*",
+      "${aws_s3_bucket.data_landing_zone.arn}/${local.s3_backup_weekly_prefix}*"
+    ]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+    resources = ["${aws_cloudwatch_log_group.backup_bot.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "backup_bot_policy" {
+  name   = local.iam_backup_bot_policy
+  role   = aws_iam_role.backup_bot.name
+  policy = data.aws_iam_policy_document.backup_bot_policy.json
+}
+
+resource "aws_lambda_function" "backup_bot" {
+  function_name     = local.lambda_backup_bot_name
+  role              = aws_iam_role.backup_bot.arn
+  s3_bucket         = aws_s3_object.maintenance_zip.bucket
+  s3_key            = aws_s3_object.maintenance_zip.key
+  s3_object_version = aws_s3_object.maintenance_zip.version_id
+  runtime           = "python3.12"
+  architectures     = ["x86_64"]
+  handler           = "maintenance.backup.handler"
+  memory_size       = 512
+  timeout           = 120
+
+  environment {
+    variables = {
+      NEON_DATABASE_URL          = var.neon_database_url
+      AWS_S3_LANDING_BUCKET_NAME = aws_s3_bucket.data_landing_zone.bucket
+    }
+  }
+
+  # The code is updated by GitHub Actions.
+  lifecycle {
+    ignore_changes = [s3_object_version]
+  }
+}
+
+resource "aws_cloudwatch_event_rule" "backup_bot" {
+  name                = local.eventbridge_backup_bot_name
+  description         = "Nightly copy of the bot's data"
+  schedule_expression = var.backup_schedule
+}
+
+resource "aws_cloudwatch_event_target" "backup_bot" {
+  rule = aws_cloudwatch_event_rule.backup_bot.name
+  arn  = aws_lambda_function.backup_bot.arn
+}
+
+resource "aws_lambda_permission" "backup_bot" {
+  statement_id  = "AllowExecutionFromEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.backup_bot.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.backup_bot.arn
+}
+
+# AWS sends a letter to the address first; alarms arrive after the link in it is opened.
+resource "aws_sns_topic" "alerts" {
+  name = local.sns_alerts_name
+}
+
+resource "aws_sns_topic_subscription" "alerts_email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_metric_alarm" "backup_bot_failed" {
+  alarm_name          = local.alarm_backup_bot_failed_name
+  alarm_description   = "The copy of the bot's data failed. Lambda tries twice more; the reason is in the function's log."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.backup_bot.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+# Also fires once right after it is created, until the first copy is made.
+resource "aws_cloudwatch_metric_alarm" "backup_bot_missing" {
+  alarm_name          = local.alarm_backup_bot_missing_name
+  alarm_description   = "The copy of the bot's data has not been started for 26 hours."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Invocations"
+  dimensions          = { FunctionName = aws_lambda_function.backup_bot.function_name }
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 26
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
 # Lets GitHub Actions sign in to AWS with short-lived tokens instead of keys.
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
@@ -368,7 +722,11 @@ data "aws_iam_policy_document" "github_lambda_deploy_policy" {
       "s3:GetObject",
       "s3:GetObjectVersion"
     ]
-    resources = ["${aws_s3_bucket.data_landing_zone.arn}/${aws_s3_object.anonymize_statements_zip.key}"]
+    resources = [
+      "${aws_s3_bucket.data_landing_zone.arn}/${aws_s3_object.anonymize_statements_zip.key}",
+      "${aws_s3_bucket.data_landing_zone.arn}/${aws_s3_object.bot_zip.key}",
+      "${aws_s3_bucket.data_landing_zone.arn}/${aws_s3_object.maintenance_zip.key}"
+    ]
   }
   statement {
     effect = "Allow"
@@ -377,8 +735,37 @@ data "aws_iam_policy_document" "github_lambda_deploy_policy" {
     ]
     resources = [
       aws_lambda_function.anonymize_statements.arn,
-      aws_lambda_function.load_statements.arn
+      aws_lambda_function.load_statements.arn,
+      aws_lambda_function.bot.arn,
+      aws_lambda_function.migrate_bot.arn,
+      aws_lambda_function.backup_bot.arn
     ]
+  }
+  # To see whether the functions exist and whether an update is finished.
+  statement {
+    effect = "Allow"
+    actions = [
+      "lambda:GetFunctionConfiguration"
+    ]
+    resources = [
+      aws_lambda_function.bot.arn,
+      aws_lambda_function.migrate_bot.arn,
+      aws_lambda_function.backup_bot.arn
+    ]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "lambda:InvokeFunction"
+    ]
+    resources = [aws_lambda_function.migrate_bot.arn]
+  }
+  statement {
+    effect = "Allow"
+    actions = [
+      "ssm:PutParameter"
+    ]
+    resources = local.ssm_bot_parameter_arns
   }
 }
 
