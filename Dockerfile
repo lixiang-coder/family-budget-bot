@@ -42,6 +42,7 @@ COPY --chown=budget_user:budget_group budget_core/ ./budget_core/
 COPY --chown=budget_user:budget_group db/ ./db/
 COPY --chown=budget_user:budget_group storage/ ./storage/
 COPY --chown=budget_user:budget_group bot/ ./bot/
+COPY --chown=budget_user:budget_group maintenance/ ./maintenance/
 COPY --chown=budget_user:budget_group scripts/ ./scripts/
 COPY --chown=budget_user:budget_group alembic.ini ./alembic.ini
 COPY --chown=budget_user:budget_group migrations/ ./migrations/
