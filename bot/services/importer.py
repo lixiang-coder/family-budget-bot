@@ -107,7 +107,7 @@ def import_excel_file(file_path, roles: AccountRoles, hint=None, bit_card_accoun
         return parse_isracard(file_path, account_id=roles.isracard_account(card_last4))
 
     # Bit CSV pattern
-    if 'bit' in search_text and search_text.endswith('.csv'):
+    if 'bit' in search_text and filename.lower().endswith('.csv'):
         if bit_card_account_id is None:
             raise BitCardAccountMissing()
         return parse_bit_csv(file_path, account_id=bit_card_account_id, roles=roles)

@@ -36,6 +36,22 @@ def test_import_excel_file_routing():
         mock_bit.assert_called_with("bit_transactions_2026.csv", account_id=7, roles=ROLES)
 
 
+@pytest.mark.parametrize(("filename", "caption"), [
+    ("bit_export.csv", "May"),
+    ("transactions.CSV", "Bit"),
+])
+def test_bit_csv_with_caption(filename, caption):
+    with patch("bot.services.importer.parse_bit_csv") as parse:
+        import_excel_file(filename, ROLES, hint=caption, bit_card_account_id=7)
+        parse.assert_called_once_with(filename, account_id=7, roles=ROLES)
+
+
+def test_caption_cannot_supply_the_csv_extension():
+    with patch("bot.services.importer.parse_bit_csv") as parse:
+        assert import_excel_file("report.xlsx", ROLES, hint="bit.csv", bit_card_account_id=7) == []
+        parse.assert_not_called()
+
+
 def test_bit_export_without_the_uploaders_card_is_refused():
     """#12: card-paid Bit lines used to be filed on a hard-coded account."""
     with patch('bot.services.importer.parse_bit_csv') as mock_bit:
